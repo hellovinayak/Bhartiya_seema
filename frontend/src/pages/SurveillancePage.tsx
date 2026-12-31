@@ -20,8 +20,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Bell, Camera, Gauge, Pause, Play, Settings,
-  Shield, Square, Thermometer, Upload, Video,
+  Camera, Gauge, Moon, Pause, Play, Square, Upload, Video,
 } from 'lucide-react';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
@@ -457,11 +456,6 @@ const SurveillancePage: React.FC = () => {
                     <span className={`${isLive ? 'text-red-500' : 'text-army-gold'} text-xs font-bold tracking-widest`}>
                       {isLive ? 'LIVE' : 'ANALYSIS'}
                     </span>
-                    {!isBackendReady && (
-                      <span className="text-[10px] bg-yellow-900/50 text-yellow-400 border border-yellow-700 px-2 py-0.5 rounded font-mono">
-                        AI OFFLINE
-                      </span>
-                    )}
                   </div>
                 </div>
 
@@ -484,8 +478,8 @@ const SurveillancePage: React.FC = () => {
                       <input type="file" ref={fileInputRef} onChange={handleVideoUpload} accept="video/*" className="hidden" />
                       {!isBackendReady && (
                         <div className="mt-6 p-3 bg-yellow-900/30 border border-yellow-700/50 rounded text-xs text-yellow-400 font-mono text-center">
-                          YOLO backend offline — real surveillance alerts disabled<br />
-                          <span className="opacity-70">Run: cd backend &amp;&amp; python main.py</span>
+                          AI engine offline — start the backend to enable detection<br />
+                          <span className="opacity-70">cd backend &amp;&amp; uvicorn main:app --port 8000</span>
                         </div>
                       )}
                     </div>
@@ -495,8 +489,9 @@ const SurveillancePage: React.FC = () => {
                     ref={videoRef}
                     autoPlay loop={!isLive} playsInline muted
                     onPlay={() => { if (isDetecting && isBackendReady) requestAnimationFrame(detectFrame); }}
-                    className={`w-full h-full object-contain ${thermalMode ? 'sepia contrast-150 hue-rotate-90 saturate-200' : ''} ${!hasSource ? 'hidden' : 'block'}`}
+                    className={`w-full h-full object-contain ${thermalMode ? 'nv-video' : ''} ${!hasSource ? 'hidden' : 'block'}`}
                   />
+                  {hasSource && thermalMode && <div className="nv-overlay" />}
                   <canvas ref={canvasRef} className="absolute top-0 left-0 w-full h-full object-contain pointer-events-none" />
 
                   {hasSource && !isBackendReady && (
@@ -511,9 +506,9 @@ const SurveillancePage: React.FC = () => {
                         <span className="h-2 w-2 rounded-full bg-white animate-pulse" />REC
                       </span>
                       <span className="px-2 py-1 rounded bg-black/60 text-army-gold">{fps} FPS</span>
-                      <span className="px-2 py-1 rounded bg-black/60 text-army-khaki-100">
-                        {isBackendReady ? 'YOLOv8' : 'SIM'}
-                      </span>
+                      {thermalMode && (
+                        <span className="px-2 py-1 rounded bg-black/60 text-[#39ff6a]">NV</span>
+                      )}
                     </div>
                   )}
                 </div>
@@ -542,9 +537,10 @@ const SurveillancePage: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => setThermalMode((v) => !v)}
-                        className={`btn text-xs py-2 flex items-center ${thermalMode ? 'bg-army-gold text-army-green-950' : 'btn-secondary'}`}
+                        aria-pressed={thermalMode}
+                        className={`btn text-xs py-2 flex items-center ${thermalMode ? 'bg-[#39ff6a] text-black' : 'btn-secondary'}`}
                       >
-                        <Thermometer className="h-3 w-3 mr-1.5" />Thermal
+                        <Moon className="h-3 w-3 mr-1.5" />Night Vision
                       </button>
                       <span className="hidden md:inline-flex items-center text-army-khaki-300 text-[10px] font-mono">
                         <Gauge className="h-3 w-3 mr-1" />
@@ -553,89 +549,89 @@ const SurveillancePage: React.FC = () => {
                     </div>
                     <div className="text-army-khaki-300 text-[10px] font-mono text-right">
                       <div>COORD: {deviceLocation.current ? `${deviceLocation.current.lat.toFixed(4)}° N, ${deviceLocation.current.lng.toFixed(4)}° E` : 'GPS Acquiring...'}</div>
-                      <div className="text-army-gold">SYS_TIME: {new Date().toLocaleTimeString()} IST</div>
+                      <div className="text-army-gold">SYS_TIME: {new Date().toLocaleTimeString('en-IN')}</div>
                     </div>
                   </div>
                 )}
               </div>
             </div>
 
-            {/* ── Right: Detection control + Dispatch log ──────────────────── */}
-            <div className="lg:w-1/3 space-y-6">
-
-              {/* Detection stats */}
-              <div className="bg-white rounded-lg shadow-md overflow-hidden border-t-4 border-army-gold">
-                <div className="p-4 border-b bg-gray-50 flex justify-between items-center">
-                  <h3 className="font-headline font-bold text-lg flex items-center text-army-green-800">
-                    <Settings className="h-5 w-5 mr-2" />Detection Control
-                  </h3>
-                  {isBackendReady
-                    ? <span className="text-[10px] text-green-600 font-bold bg-green-50 border border-green-200 px-2 py-0.5 rounded">YOLOv8 ONLINE</span>
-                    : <span className="text-[10px] text-yellow-600 font-bold bg-yellow-50 border border-yellow-200 px-2 py-0.5 rounded">AI OFFLINE</span>}
+            {/* ── Right: night-vision command terminal ─────────────────────── */}
+            <aside className="lg:w-1/3">
+              <div className="nv-terminal rounded-lg border border-[#1f9e44]/50 shadow-[0_0_24px_rgba(57,255,106,0.12)] overflow-hidden lg:sticky lg:top-36">
+                {/* Title bar */}
+                <div className="flex items-center justify-between px-4 py-2 border-b nv-rule bg-black/40">
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-red-500/80" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-yellow-400/80" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#39ff6a]/80" />
+                  </div>
+                  <span className="text-[10px] tracking-[0.25em] nv-dim">SEEMA://DETECT</span>
+                  <span className={`text-[10px] font-bold ${isBackendReady ? '' : 'text-yellow-300'}`}>
+                    {isBackendReady ? '● ONLINE' : '○ OFFLINE'}
+                  </span>
                 </div>
-                <div className="p-5 space-y-4">
-                  {isDetecting && (
-                    <div className="space-y-2">
-                      <h4 className="text-xs font-bold text-army-green-700 uppercase tracking-widest border-b border-army-green-100 pb-1 flex justify-between">
-                        <span>Live Detections</span>
-                        <span className="animate-pulse text-red-600">● LIVE</span>
-                      </h4>
-                      {Object.entries(objectCounts).length > 0 ? (
-                        Object.entries(objectCounts).map(([label, count]) => (
-                          <div key={label} className="flex items-center justify-between p-2 bg-gray-50 rounded border uppercase font-mono">
-                            <span className="text-[10px] font-bold text-gray-600">{label}</span>
-                            <span className="text-xs font-black text-army-green-800 bg-army-gold/20 px-2 py-0.5 rounded">
-                              {String(count).padStart(2, '0')}
-                            </span>
-                          </div>
-                        ))
-                      ) : (
-                        <p className="text-[10px] text-gray-400 italic">Scanning sector for signatures…</p>
-                      )}
-                    </div>
-                  )}
 
-                  {/* Session totals */}
-                  <div className="p-3 bg-army-khaki-100 rounded border border-army-gold/30">
-                    <h5 className="text-[10px] font-black text-army-green-800 uppercase mb-2 border-b border-army-gold/20 pb-1">
-                      Mission Session
-                    </h5>
-                    {[
-                      ['PEOPLE',   sessionStats.total_people],
-                      ['VEHICLES', sessionStats.total_vehicles],
-                      ['ALERTS',   sessionStats.total_alerts],
-                    ].map(([label, val]) => (
-                      <div key={label as string} className="flex justify-between items-center mb-1">
-                        <span className="text-[10px] text-army-green-700">{label}</span>
-                        <span className="text-sm font-black text-army-green-900">
-                          {String(val).padStart(3, '0')}
-                        </span>
-                      </div>
-                    ))}
+                <div className="p-4 space-y-4 text-xs relative z-10">
+                  {/* Status */}
+                  <div>
+                    <p className="nv-dim">$ status</p>
+                    <dl className="mt-1 grid grid-cols-[auto,1fr] gap-x-4 gap-y-0.5">
+                      <dt className="nv-dim">engine</dt><dd>{modelName}</dd>
+                      <dt className="nv-dim">feed</dt>
+                      <dd>{hasSource ? (isLive ? 'LIVE CAMERA' : 'VIDEO FILE') : 'NO SOURCE'}{thermalMode ? ' · NV' : ''}</dd>
+                      <dt className="nv-dim">fps</dt><dd>{hasSource && isBackendReady ? fps : '--'}</dd>
+                      <dt className="nv-dim">gps</dt>
+                      <dd>{deviceLocation.current ? `${deviceLocation.current.lat.toFixed(4)}, ${deviceLocation.current.lng.toFixed(4)}` : 'acquiring…'}</dd>
+                    </dl>
                   </div>
 
-                  {/* AI Config & Tuning */}
-                  <div className="border-t border-army-green-100 pt-4 mt-2 space-y-4">
-                    <h4 className="text-xs font-bold text-army-green-700 uppercase tracking-widest border-b border-army-green-100 pb-1 flex justify-between items-center font-headline">
-                      <span>AI Model &amp; Tuning</span>
-                      {isUpdatingSettings && (
-                        <span className="flex items-center space-x-1 text-[10px] text-army-gold font-bold animate-pulse">
-                          <span className="h-1.5 w-1.5 rounded-full bg-army-gold" />
-                          <span>CONFIGURING...</span>
-                        </span>
-                      )}
-                    </h4>
+                  {/* Live detections */}
+                  <div className="border-t nv-rule pt-3">
+                    <p className="nv-dim flex justify-between">
+                      <span>$ detect --live</span>
+                      {isDetecting && isBackendReady && <span className="animate-pulse">● REC</span>}
+                    </p>
+                    {isDetecting && Object.keys(objectCounts).length > 0 ? (
+                      <ul className="mt-1 space-y-0.5">
+                        {Object.entries(objectCounts).map(([label, count]) => (
+                          <li key={label} className="flex items-baseline gap-2 uppercase">
+                            <span>{label}</span>
+                            <span className="flex-1 border-b border-dotted nv-rule translate-y-[-3px]" />
+                            <span className="font-bold tabular-nums">{String(count).padStart(2, '0')}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-1 nv-dim">{isDetecting ? 'scanning sector…' : 'idle — select a source'}</p>
+                    )}
+                  </div>
 
-                    {/* Model Dropdown */}
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase flex justify-between">
-                        <span>YOLOv8 Model Engine</span>
-                        {isBackendReady && (
-                          <span className="text-army-green-700 font-mono font-bold lowercase">
-                            {modelName}
-                          </span>
-                        )}
-                      </label>
+                  {/* Session totals */}
+                  <div className="border-t nv-rule pt-3">
+                    <p className="nv-dim">$ session</p>
+                    <div className="mt-1 grid grid-cols-3 gap-2 text-center">
+                      {([
+                        ['PEOPLE', sessionStats.total_people],
+                        ['VEHICLES', sessionStats.total_vehicles],
+                        ['ALERTS', sessionStats.total_alerts],
+                      ] as const).map(([label, val]) => (
+                        <div key={label} className="rounded border nv-rule bg-black/30 py-2">
+                          <div className="text-lg font-bold tabular-nums">{String(val).padStart(3, '0')}</div>
+                          <div className="text-[9px] nv-dim tracking-widest">{label}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Config */}
+                  <div className="border-t nv-rule pt-3 space-y-2">
+                    <p className="nv-dim flex justify-between">
+                      <span>$ config</span>
+                      {isUpdatingSettings && <span className="animate-pulse">applying…</span>}
+                    </p>
+                    <label className="flex items-center gap-3">
+                      <span className="nv-dim w-16 shrink-0">model</span>
                       <select
                         value={modelName}
                         onChange={async (e) => {
@@ -644,28 +640,16 @@ const SurveillancePage: React.FC = () => {
                           await updateAISettings(nextModel, minConfidence);
                         }}
                         disabled={isUpdatingSettings || !isBackendReady}
-                        className="w-full text-xs font-medium bg-gray-50 border border-gray-300 rounded p-2 text-army-green-900 focus:ring-1 focus:ring-army-gold focus:border-army-gold focus:outline-none disabled:opacity-55 disabled:cursor-not-allowed transition font-sans"
+                        className="flex-1 bg-black/60 border nv-rule rounded px-2 py-1 text-[#39ff6a] focus:outline-none focus:border-[#39ff6a] disabled:opacity-50"
                       >
-                        <option value="yolov8n.pt">Nano Model (yolov8n.pt) - Fast</option>
-                        <option value="yolov8s.pt">Small Model (yolov8s.pt) - Recommended</option>
-                        <option value="yolov8m.pt">Medium Model (yolov8m.pt) - High Accuracy</option>
-                        <option value="yolov8l.pt">Large Model (yolov8l.pt) - Maximum Precision</option>
+                        <option value="yolov8n.pt">yolov8n · nano · fast</option>
+                        <option value="yolov8s.pt">yolov8s · small · balanced</option>
+                        <option value="yolov8m.pt">yolov8m · medium · accurate</option>
+                        <option value="yolov8l.pt">yolov8l · large · heavy</option>
                       </select>
-                      <p className="text-[9px] text-gray-400 leading-tight">
-                        * Larger models increase precision for small or distant objects, but require more CPU processing time.
-                      </p>
-                    </div>
-
-                    {/* Confidence Threshold Slider */}
-                    <div className="space-y-1">
-                      <div className="flex justify-between items-center">
-                        <label className="text-[10px] font-bold text-gray-500 uppercase">
-                          Sensitivity Threshold
-                        </label>
-                        <span className="text-xs font-black text-army-green-800 bg-army-gold/30 px-2 py-0.5 rounded font-mono">
-                          {minConfidence}%
-                        </span>
-                      </div>
+                    </label>
+                    <label className="flex items-center gap-3">
+                      <span className="nv-dim w-16 shrink-0">threshold</span>
                       <input
                         type="range"
                         min="20"
@@ -675,83 +659,47 @@ const SurveillancePage: React.FC = () => {
                         onChange={(e) => setMinConfidence(Number(e.target.value))}
                         onMouseUp={() => updateAISettings(modelName, minConfidence)}
                         onTouchEnd={() => updateAISettings(modelName, minConfidence)}
+                        onKeyUp={() => updateAISettings(modelName, minConfidence)}
                         disabled={isUpdatingSettings || !isBackendReady}
-                        className="w-full accent-army-green-700 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+                        className="flex-1 cursor-pointer disabled:opacity-50"
                       />
-                      <p className="text-[9px] text-gray-400 leading-tight">
-                        * Lower threshold to detect more subtle/distant objects (more alerts); raise it to eliminate false alarms.
-                      </p>
-                    </div>
-
-                    {/* Settings error, if any */}
-                    {settingsError && (
-                      <div className="p-2 text-[10px] bg-red-50 border border-red-200 text-red-700 rounded leading-normal">
-                        ⚠️ <strong>Error:</strong> {settingsError}
-                      </div>
-                    )}
+                      <span className="w-10 text-right font-bold tabular-nums">{minConfidence}%</span>
+                    </label>
+                    {settingsError && <p className="text-red-400 [text-shadow:none]">! {settingsError}</p>}
                   </div>
 
-                </div>
-              </div>
-
-              {/* Rapid-response info */}
-              <div className="bg-army-red-50 rounded-lg border-2 border-army-red-200 p-5 flex items-start space-x-4 shadow-sm relative overflow-hidden">
-                <div className="absolute top-0 right-0 p-1 opacity-10">
-                  <Shield className="h-16 w-16 text-army-red-800" />
-                </div>
-                <div className="bg-army-red-600 p-2.5 rounded-full text-white z-10">
-                  <Bell className="h-5 w-5" />
-                </div>
-                <div className="z-10">
-                  <h4 className="font-bold text-army-red-800 text-sm uppercase tracking-tight">
-                    Rapid Response Protocol
-                  </h4>
-                  <p className="text-xs text-army-red-700 mt-1 leading-normal">
-                    AI-confirmed breaches trigger automatic email alerts to{' '}
-                    <span className="font-bold">the command admin email</span> with a captured frame.
-                    60-second cooldown per object class.
-                  </p>
-                </div>
-              </div>
-
-              {/* Dispatch log */}
-              <div className="bg-white rounded-lg shadow-md overflow-hidden border-t-4 border-army-green-700">
-                <div className="p-3 border-b bg-gray-50 flex justify-between items-center">
-                  <h3 className="font-headline font-bold text-sm flex items-center text-army-green-800 uppercase">
-                    <Bell className="h-4 w-4 mr-2" />Alert Dispatch Log
-                  </h3>
-                  <span className="text-[10px] font-mono text-army-green-600 bg-army-khaki-100 px-2 py-0.5 rounded">
-                    {dispatchLog.length} records
-                  </span>
-                </div>
-                <div className="p-3 max-h-72 overflow-y-auto space-y-3 custom-scrollbar">
-                  {dispatchLog.length > 0 ? dispatchLog.map((entry) => (
-                    <div key={entry.id} className="flex gap-3 items-start p-2 border-l-2 border-army-green-600 bg-army-khaki-50/50 rounded-r">
-                      {entry.frameUrl && (
-                        <img
-                          src={backendUrl(entry.frameUrl)}
-                          alt="frame"
-                          className="w-16 h-12 object-cover rounded border border-gray-200 flex-shrink-0"
-                        />
-                      )}
-                      <div className="text-[10px] font-mono flex-1 min-w-0">
-                        <div className="flex justify-between text-army-green-800 font-bold mb-0.5">
-                          <span className="uppercase truncate">{entry.cls}</span>
-                          <span className="ml-2 flex-shrink-0">{entry.timestamp}</span>
-                        </div>
-                        <div className="text-gray-500">Conf: <span className="text-army-green-700 font-bold">{entry.conf}%</span></div>
-                        <div className="text-gray-400 truncate">{entry.location}</div>
-                      </div>
-                    </div>
-                  )) : (
-                    <p className="text-[10px] text-center text-gray-400 italic py-4">
-                      Awaiting first tactical detection…
+                  {/* Alert log */}
+                  <div className="border-t nv-rule pt-3">
+                    <p className="nv-dim flex justify-between">
+                      <span>$ tail -f alerts.log</span>
+                      <span>{dispatchLog.length}</span>
                     </p>
-                  )}
+                    <ul className="mt-1 max-h-64 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
+                      {dispatchLog.map((entry) => (
+                        <li key={entry.id} className="flex items-center gap-2">
+                          {entry.frameUrl && (
+                            <img
+                              src={backendUrl(entry.frameUrl)}
+                              alt={`Captured frame: ${entry.cls}`}
+                              className="nv-video w-12 h-9 object-cover rounded border nv-rule shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0 leading-tight">
+                            <div>
+                              <span className="nv-dim">[{entry.timestamp}]</span>{' '}
+                              <span className="text-red-400 [text-shadow:0_0_6px_rgba(248,113,113,0.5)]">ALERT</span>{' '}
+                              <span className="uppercase font-bold">{entry.cls}</span> {entry.conf}%
+                            </div>
+                            <div className="nv-dim truncate">{entry.location}</div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 nv-cursor nv-dim">{dispatchLog.length ? '' : 'awaiting first detection'}</p>
+                  </div>
                 </div>
               </div>
-
-            </div>
+            </aside>
           </div>
         </div>
       </main>

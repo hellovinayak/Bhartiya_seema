@@ -347,3 +347,50 @@
   isolation: isolate;
   z-index: 0;
 }
+
+/* ── Night-vision terminal (Surveillance page) ───────────────────────────── */
+.nv-terminal {
+  --nv: #39ff6a;
+  --nv-dim: #1f9e44;
+  --nv-faint: #0f3d1d;
+  background: radial-gradient(ellipse at top, #071a0c 0%, #020703 70%);
+  color: var(--nv);
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  text-shadow: 0 0 6px rgba(57, 255, 106, 0.45);
+  position: relative;
+}
+.nv-terminal::after {
+  /* scanlines */
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.25) 2px 3px);
+  border-radius: inherit;
+}
+.nv-terminal .nv-dim { color: var(--nv-dim); text-shadow: none; }
+.nv-terminal .nv-rule { border-color: var(--nv-faint); }
+.nv-terminal select,
+.nv-terminal input[type='range'] { accent-color: var(--nv); }
+.nv-cursor::after {
+  content: '█';
+  margin-left: 2px;
+  animation: nv-blink 1s steps(1) infinite;
+}
+@keyframes nv-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .nv-cursor::after { animation: none; }
+}
+
+/* Night-vision filter for the video feed */
+.nv-video {
+  filter: grayscale(1) brightness(1.35) contrast(1.35) sepia(1) hue-rotate(70deg) saturate(3.2);
+}
+.nv-overlay {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.75) 100%),
+    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.18) 2px 3px);
+}
