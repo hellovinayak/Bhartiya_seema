@@ -73,7 +73,9 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     lat           REAL,
     lng           REAL,
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'active',   -- pending | active | disabled
+    last_seen     TEXT
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash  TEXT PRIMARY KEY,
@@ -93,19 +95,26 @@ class AccountStore:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(_SCHEMA)
+            # Upgrade databases created before these columns existed
+            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(users)")}
+            if "status" not in cols:
+                self._conn.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+            if "last_seen" not in cols:
+                self._conn.execute("ALTER TABLE users ADD COLUMN last_seen TEXT")
             self._conn.commit()
 
     # Users ---------------------------------------------------------------------
 
     def create_user(self, email: str, password: str, name: str, rank: str, unit: str,
-                    lat: Optional[float] = None, lng: Optional[float] = None) -> dict:
+                    lat: Optional[float] = None, lng: Optional[float] = None,
+                    status: str = "active") -> dict:
         try:
             with self._lock:
                 cur = self._conn.execute(
-                    "INSERT INTO users (email, name, rank, unit, role, password_hash, lat, lng, created_at) "
-                    "VALUES (?, ?, ?, ?, 'officer', ?, ?, ?, ?)",
+                    "INSERT INTO users (email, name, rank, unit, role, password_hash, lat, lng, created_at, status) "
+                    "VALUES (?, ?, ?, ?, 'officer', ?, ?, ?, ?, ?)",
                     (email.strip().lower(), name.strip(), rank.strip() or "Lieutenant",
-                     unit.strip() or "Unassigned", hash_password(password), lat, lng, _now().isoformat()),
+                     unit.strip() or "Unassigned", hash_password(password), lat, lng, _now().isoformat(), status),
                 )
                 self._conn.commit()
                 user_id = cur.lastrowid
@@ -124,6 +133,40 @@ class AccountStore:
                 "SELECT * FROM users WHERE email = ?", (email.strip().lower(),)
             ).fetchone()
         return dict(row) if row else None
+
+    def list_users(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM users ORDER BY created_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def update_user(self, user_id: int, **fields) -> Optional[dict]:
+        allowed = {"status", "role", "lat", "lng", "last_seen", "password_hash", "name", "rank", "unit"}
+        fields = {k: v for k, v in fields.items() if k in allowed}
+        if fields:
+            assignments = ", ".join(f"{k} = ?" for k in fields)
+            with self._lock:
+                self._conn.execute(f"UPDATE users SET {assignments} WHERE id = ?", (*fields.values(), user_id))
+                self._conn.commit()
+        return self.get_user(user_id)
+
+    def touch(self, user_id: int) -> None:
+        """Record activity, at most once a minute per user."""
+        now = _now()
+        cutoff = (now - timedelta(minutes=1)).isoformat()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE users SET last_seen = ? WHERE id = ? AND (last_seen IS NULL OR last_seen < ?)",
+                (now.isoformat(), user_id, cutoff),
+            )
+            self._conn.commit()
+
+    def revoke_user_sessions(self, user_id: int, keep_token: str = "") -> None:
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM sessions WHERE subject = ? AND token_hash != ?",
+                (str(user_id), _token_digest(keep_token) if keep_token else ""),
+            )
+            self._conn.commit()
 
     # Sessions ------------------------------------------------------------------
 
@@ -189,9 +232,22 @@ def check_admin_credentials(username: str, password: str) -> bool:
 
 
 def check_officer_credentials(email: str, password: str) -> Optional[dict]:
+    """The user row if the password matches (status is checked by the caller)."""
     user = accounts.find_by_email(email)
     ok = verify_password(password, user["password_hash"] if user else _DUMMY_HASH)
     return user if (user and ok) else None
+
+
+ONLINE_WINDOW = timedelta(minutes=5)
+
+
+def _is_online(last_seen: Optional[str]) -> bool:
+    if not last_seen:
+        return False
+    try:
+        return _now() - datetime.fromisoformat(last_seen) < ONLINE_WINDOW
+    except ValueError:
+        return False
 
 
 def issue_admin_token() -> str:
@@ -216,9 +272,14 @@ def public_user(user: dict) -> dict:
         "role": user["role"],
         "location": {"lat": user["lat"] if user["lat"] is not None else 32.7177,
                      "lng": user["lng"] if user["lng"] is not None else 74.8573},
-        "online": True,
-        "lastSeen": _now().isoformat(),
+        "online": _is_online(user.get("last_seen")),
+        "lastSeen": user.get("last_seen") or user["created_at"],
     }
+
+
+def admin_user_view(user: dict) -> dict:
+    """Public fields plus account status, for the admin user list."""
+    return {**public_user(user), "status": user["status"], "createdAt": user["created_at"]}
 
 
 def admin_profile() -> dict:
@@ -243,7 +304,17 @@ def _bearer(authorization: str) -> str:
 
 
 def session_from_token(token: str) -> Optional[dict]:
-    return accounts.get_session(token)
+    """Valid session for an admin or an active account, else None."""
+    session = accounts.get_session(token)
+    if not session or session["role"] == "admin":
+        return session
+    user = accounts.get_user(int(session["subject"]))
+    if not user or user["status"] != "active":
+        accounts.delete_session(token)
+        return None
+    accounts.touch(user["id"])
+    session["user"] = user
+    return session
 
 
 async def require_session(

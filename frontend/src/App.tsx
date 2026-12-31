@@ -15,6 +15,7 @@ const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const SurveillancePage = lazy(() => import('./pages/SurveillancePage'));
 const AdminLoginPage = lazy(() => import('./pages/AdminLoginPage'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+const AdminUsersPage = lazy(() => import('./pages/AdminUsersPage'));
 import ProtectedRoute from './routes/ProtectedRoute';
 
 const PageFallback = () => (
@@ -54,6 +55,7 @@ function App() {
             <Route path="/surveillance" element={<ProtectedRoute><SurveillancePage /></ProtectedRoute>} />
             <Route path="/admin/login" element={<AdminLoginPage />} />
             <Route path="/admin/dashboard" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
+            <Route path="/admin/users" element={<AdminRoute><AdminUsersPage /></AdminRoute>} />
 
             {/* Fallback Route */}
             <Route path="*" element={<Navigate to="/dashboard" replace />} />

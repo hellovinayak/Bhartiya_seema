@@ -4,12 +4,12 @@ The **Bhartiya Seema Surveillance System** is a fully integrated, real-time surv
 
 ## 🚀 Core Features
 
-- **Live AI Object Detection**: Powered by YOLOv8, the backend precisely detects multiple threat classes (people, vehicles, specific objects) in real-time.
-- **Geolocation Tracking & Map Integration**: Plots identified threats onto an interactive map with their precise coordinates.
-- **Real-Time Event Pipeline**: Replaces static mock data with a live, robust Supabase-backed event architecture to instantly sync events across all endpoints.
-- **Interactive Admin Dashboard**: A comprehensive command center to monitor live incidents, review alerts, and dispatch corresponding field officers.
-- **Tactical Response workflows**: End-to-end incident reporting to trace from the initial alert down to resolution.
-- **Secure Authentication**: Immersive military-themed portal equipped with strict, role-based secure login and registration.
+- **Live AI detection with tracking**: YOLOv8 + ByteTrack. Each person or vehicle gets a track ID and is counted once; a new person entering the view raises an alert.
+- **Alerts with evidence**: captured frame, confidence, location and email status for every alert, pushed live to every signed-in screen.
+- **Shared incidents**: incidents, notes, dispatches and the activity log are stored on the backend, so every officer and the admin see the same data, live.
+- **Officer positions**: officers' GPS positions (from the map's Live GPS or their profile) appear on everyone's map.
+- **Accounts with approval**: officers sign up, an admin approves them, and can later disable, re-enable, promote to commander or reset passwords.
+- **Night-vision surveillance view**, sector map (Google Maps or free Esri tiles), CSV export.
 
 ## 🛠️ Technology Stack
 
@@ -17,20 +17,22 @@ The **Bhartiya Seema Surveillance System** is a fully integrated, real-time surv
 - React, Vite, TypeScript, Tailwind CSS
 - Leaflet maps
 - Accounts and sessions: the Python backend
-- Incidents/officer map data: kept in the browser, or Firebase (optional) when configured
+- All data (alerts, incidents, officers, activity) comes from the Python backend
 
 **Backend / AI**
 - Python, FastAPI
 - YOLOv8 (`yolov8n.pt` / `yolov8s.pt`) via Ultralytics
-- SQLite (`backend/alerts.db`) as the alert store; Supabase is an optional mirror
+- SQLite (`backend/alerts.db`) for alerts, accounts, sessions and incidents; Supabase is an optional mirror for alerts
+- ByteTrack (via Ultralytics, needs `lap`) for object tracking
 - Gmail SMTP for email alerts
 
 ## 🔄 How It Works
 
 1. **Detection**: the Surveillance page sends camera or video frames to `POST /detect`. YOLOv8 runs in a worker thread, so the server stays responsive.
-2. **Alert decision**: if a class in `ALERT_CLASSES` is detected and its cooldown (`ALERT_COOLDOWN_SECS`, default 60 s) has passed, the backend saves the annotated frame, stores an alert in SQLite, and emails the admin in the background. `email_sent` records whether the email really went out.
-3. **Live updates**: every new alert is pushed over the `/ws` WebSocket. The officer dashboard, alerts list and admin dashboard update instantly, with no page refresh.
-4. **Action**: officers create and dispatch incidents from the dashboard (incidents are still kept in the browser, or Firebase if configured).
+2. **Tracking**: each browser session is its own camera stream with its own tracker, so objects keep the same ID from frame to frame. Session totals count unique objects, not frames.
+3. **Alert decision**: when a *new* tracked object of an `ALERT_CLASSES` class appears (at most once per `ALERT_MIN_GAP_SECS` per class), the backend saves the annotated frame, stores an alert, and emails the admin in the background. Objects the tracker can't follow fall back to the per-class `ALERT_COOLDOWN_SECS`. `email_sent` records whether the email really went out.
+4. **Live updates**: new alerts, incident changes, officer positions and activity are pushed over the `/ws` WebSocket, so every screen updates without a refresh.
+5. **Action**: officers open incidents from alerts, add notes, dispatch the nearest officer and resolve them; the activity log records who did what.
 
 ## 🔐 Accounts & Security
 
@@ -38,7 +40,9 @@ The **Bhartiya Seema Surveillance System** is a fully integrated, real-time surv
 - **Admin** signs in with the username from `ADMIN_USERNAME` (on the normal login page or `/admin/login`). The password is stored only as a hash in `ADMIN_PASSWORD_HASH`.
 - **Sessions persist**: the token is kept in the browser, so you stay signed in across reloads and new tabs until you log out. Officer sessions last `SESSION_TTL_DAYS` (default 7, renewed while you use the site); admin sessions last `TOKEN_TTL_HOURS` (default 8). Sessions are stored server-side (hashed) and survive backend restarts.
 - Everything except `/health` and the sign-in/sign-up endpoints requires a session: alerts, frames, detection, reports, stats and the live WebSocket. Changing AI settings requires the admin.
-- Set `ALLOW_SIGNUP=false` to stop self-registration.
+- **Approval**: new sign-ups wait in the admin's **Users** page until approved (`SIGNUP_APPROVAL=true`, default). The admin can disable an account (signed out at once), re-enable it, make someone a *commander* (can delete incidents) or reset their password (a one-time temporary password is shown).
+- Officers can edit their own details and change their password from **Profile** (other devices are signed out).
+- Set `ALLOW_SIGNUP=false` to stop self-registration entirely.
 
 ## ⚙️ Setup
 
@@ -76,7 +80,11 @@ cd frontend && npx tsc -b --noEmit && npm run lint
 | Setting | Default | Meaning |
 |---|---|---|
 | `ALERT_CLASSES` | `person,car,truck,motorcycle,bus` | COCO classes that raise alerts |
-| `ALERT_COOLDOWN_SECS` | `60` | Minimum gap between alerts for the same class |
+| `ALERT_COOLDOWN_SECS` | `60` | Gap between alerts for the same class when tracking can't follow an object |
+| `ALERT_MIN_GAP_SECS` | `10` | With tracking: minimum gap before a *new* object of the same class alerts again |
+| `TRACKING` | `true` | Track objects across frames (count each once) |
+| `SIGNUP_APPROVAL` | `true` | New accounts need admin approval |
+| `ALLOW_SIGNUP` | `true` | Show / allow self sign-up |
 | `MIN_CONFIDENCE` | `0.40` | Detection threshold |
 | `FRAME_RETENTION_DAYS` | `0` | Auto-delete captured frames older than N days (0 = keep forever) |
 | `MAX_UPLOAD_MB` | `5` | Largest frame accepted |

@@ -9,6 +9,8 @@ from __future__ import annotations
 # ──────────────────────────────────────────────────────────────────────────────
 import os
 import threading
+import time
+from collections import OrderedDict
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -37,6 +39,10 @@ CLASS_COLORS: dict[str, tuple[int, int, int]] = {
 
 AVAILABLE_MODELS = ["yolov8n.pt", "yolov8s.pt", "yolov8m.pt", "yolov8l.pt"]
 
+# Each camera stream gets its own tracker state (a model instance holds it).
+MAX_STREAMS = 4
+STREAM_IDLE_SECS = 120  # tracker is reset after this long without frames
+
 
 class ObjectDetector:
     """
@@ -50,6 +56,10 @@ class ObjectDetector:
         self.min_confidence = cfg.MIN_CONFIDENCE
         self.alert_classes: set[str] = set(cfg.ALERT_CLASSES)
         self.model = self._load_model_weights(self.model_name)
+        self.tracking = cfg.TRACKING
+        # stream key -> {"model", "lock", "last"}
+        self._streams: "OrderedDict[str, dict]" = OrderedDict()
+        self._streams_lock = threading.Lock()
 
     @staticmethod
     def _model_path(model_name: str) -> str:
@@ -86,6 +96,7 @@ class ObjectDetector:
             if new_model is not None:
                 self.model = new_model
                 self.model_name = model_name  # type: ignore[assignment]
+                self.reset_streams()  # trackers must use the new model
             if min_confidence is not None:
                 self.min_confidence = min_confidence
             if alert_classes is not None:
@@ -100,12 +111,37 @@ class ObjectDetector:
             "reloaded": reloaded,
         }
 
+    # ── Tracking streams ───────────────────────────────────────────────────────
+
+    def reset_streams(self, key: Optional[str] = None) -> None:
+        """Forget tracker state for one stream, or all of them."""
+        with self._streams_lock:
+            if key is None:
+                self._streams.clear()
+            else:
+                self._streams.pop(key, None)
+
+    def _stream(self, key: str) -> dict:
+        now = time.monotonic()
+        with self._streams_lock:
+            entry = self._streams.get(key)
+            if entry and now - entry["last"] > STREAM_IDLE_SECS:
+                entry = None  # stale: start a fresh tracker
+            if entry is None:
+                entry = {"model": YOLO(self._model_path(self.model_name)), "lock": threading.Lock(), "last": now}
+                self._streams[key] = entry
+                while len(self._streams) > MAX_STREAMS:
+                    self._streams.popitem(last=False)
+            entry["last"] = now
+            self._streams.move_to_end(key)
+            return entry
+
     def class_names(self) -> list[str]:
         return sorted(dict(self.model.names).values())
 
     # ── Public API ─────────────────────────────────────────────────────────────
 
-    def detect(self, image_bytes: bytes) -> dict:
+    def detect(self, image_bytes: bytes, stream_key: Optional[str] = None) -> dict:
         """
         Run YOLOv8 inference on raw image bytes. Blocking — call from a worker
         thread, not the event loop.
@@ -113,7 +149,7 @@ class ObjectDetector:
         Returns
         -------
         {
-          "predictions": [ {class, score, bbox, is_alert} ],
+          "predictions": [ {class, score, bbox, is_alert, track_id} ],
           "counts":      { class_name: count },
           "alert_triggered": bool,
           "annotated":   numpy image (BGR) with boxes drawn,
@@ -124,10 +160,19 @@ class ObjectDetector:
             return {"error": "Could not decode image"}
 
         with self.lock:
-            results = list(self.model(img, stream=True, verbose=False))
             class_names = dict(self.model.names)
             min_conf = self.min_confidence
             alert_classes = set(self.alert_classes)
+
+        if stream_key and self.tracking:
+            entry = self._stream(stream_key)
+            with entry["lock"]:
+                results = entry["model"].track(
+                    img, persist=True, tracker="bytetrack.yaml", conf=min_conf, verbose=False
+                )
+        else:
+            with self.lock:
+                results = list(self.model(img, stream=True, verbose=False))
 
         annotated = img.copy()
         predictions: list[dict] = []
@@ -135,7 +180,8 @@ class ObjectDetector:
         alert_triggered = False
 
         for result in results:
-            for box in result.boxes:
+            ids = result.boxes.id.int().tolist() if getattr(result.boxes, "id", None) is not None else None
+            for index, box in enumerate(result.boxes):
                 conf = float(box.conf[0])
                 if conf < min_conf:
                     continue
@@ -149,10 +195,11 @@ class ObjectDetector:
                     "score":    round(conf, 4),
                     "bbox":     [x1, y1, x2 - x1, y2 - y1],
                     "is_alert": is_alert,
+                    "track_id": ids[index] if ids else None,
                 })
                 counts[name] = counts.get(name, 0) + 1
                 alert_triggered = alert_triggered or is_alert
-                self._draw_box(annotated, name, conf, x1, y1, x2, y2)
+                self._draw_box(annotated, name, conf, x1, y1, x2, y2, ids[index] if ids else None)
 
         return {
             "predictions":     predictions,
@@ -199,10 +246,11 @@ class ObjectDetector:
         return cv2.imdecode(nparr, cv2.IMREAD_COLOR)
 
     @staticmethod
-    def _draw_box(img, name: str, conf: float, x1: int, y1: int, x2: int, y2: int) -> None:
+    def _draw_box(img, name: str, conf: float, x1: int, y1: int, x2: int, y2: int,
+                  track_id: Optional[int] = None) -> None:
         """Draw a labelled bounding box on `img` in-place."""
         color     = CLASS_COLORS.get(name, CLASS_COLORS["_default"])
-        label     = f"{name.upper()}  {conf:.0%}"
+        label     = f"{name.upper()}{f' #{track_id}' if track_id is not None else ''}  {conf:.0%}"
         font      = cv2.FONT_HERSHEY_SIMPLEX
         scale     = 0.55
         thickness = 2

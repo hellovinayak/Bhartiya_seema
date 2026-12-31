@@ -22,6 +22,7 @@ const AuthPage: React.FC = () => {
     name: '', email: '', password: '', confirmPassword: '', rank: '', unit: '',
   });
   const [signupErrors, setSignupErrors] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | null>(null);
 
   if (isAuthenticated) {
     if (user?.role === 'admin') return <Navigate to="/admin/dashboard" replace />;
@@ -63,8 +64,14 @@ const AuthPage: React.FC = () => {
     if (!signupData.unit.trim()) errors.unit = 'Unit is required';
     if (Object.keys(errors).length > 0) { setSignupErrors(errors); return; }
     setSubmitting(true);
-    await signup({ name: signupData.name, email: signupData.email, rank: signupData.rank, unit: signupData.unit, location: { lat: 32.7177, lng: 74.8573 } }, signupData.password);
+    const result = await signup({ name: signupData.name, email: signupData.email, rank: signupData.rank, unit: signupData.unit, location: { lat: 32.7177, lng: 74.8573 } }, signupData.password);
     setSubmitting(false);
+    if (result === 'pending') {
+      setNotice(`Account created for ${signupData.email}. An admin needs to approve it — you can sign in once that’s done.`);
+      setLoginEmail(signupData.email);
+      setSignupData((d) => ({ ...d, password: '', confirmPassword: '' }));
+      switchMode();
+    }
   };
 
   return (
@@ -110,6 +117,11 @@ const AuthPage: React.FC = () => {
             </div>
 
             <div className="pt-6" style={{ opacity: animating ? 0 : 1, transition: 'opacity 150ms' }}>
+              {notice && !error && (
+                <div role="status" className="mb-4 rounded-md border border-army-green-200 bg-army-green-50 p-3 text-sm text-army-green-900">
+                  {notice}
+                </div>
+              )}
               {error && (
                 <div className="flex items-start bg-red-50 border border-red-200 text-red-800 p-3 rounded-md mb-4 text-sm">
                   <AlertCircle className="h-4 w-4 mr-2 flex-shrink-0 mt-0.5" />
@@ -175,7 +187,7 @@ const AuthPage: React.FC = () => {
                     <input type="password" name="confirmPassword" autoComplete="new-password" className="form-input" placeholder="••••••••" value={signupData.confirmPassword} onChange={handleSignupChange} />
                     {signupErrors.confirmPassword && <p className="text-sev-critical text-xs mt-1">{signupErrors.confirmPassword}</p>}
                   </div>
-                  <p className="text-xs text-gray-500 flex items-center"><MapPin className="h-3 w-3 mr-1" /> Your current location will be used as your initial position.</p>
+                  <p className="text-xs text-gray-500 flex items-center"><MapPin className="h-3 w-3 mr-1" /> An admin approves new accounts before first sign-in.</p>
                   <button type="submit" className="btn btn-primary h-10 w-full" disabled={submitting}>
                     {submitting ? 'Creating account…' : 'Create account'}
                   </button>

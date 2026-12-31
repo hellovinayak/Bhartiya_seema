@@ -65,10 +65,14 @@ export const restoreSession = async (): Promise<User | null> => {
 export const loginUser = (identifier: string, password: string) =>
   request('/auth/login', { email: identifier.trim(), password }, 'Invalid email or password');
 
-export const signupUser = (userData: Partial<User>, password: string) =>
-  request(
-    '/auth/register',
-    {
+export type SignupResult = { user: User } | { pending: true; message: string };
+
+/** Create an officer account. New accounts usually wait for admin approval. */
+export const signupUser = async (userData: Partial<User>, password: string): Promise<SignupResult> => {
+  const response = await apiFetch('/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
       name: userData.name,
       email: userData.email,
       password,
@@ -76,9 +80,43 @@ export const signupUser = (userData: Partial<User>, password: string) =>
       unit: userData.unit || 'Unassigned',
       lat: userData.location?.lat,
       lng: userData.location?.lng,
-    },
-    'Unable to create officer account',
-  );
+    }),
+  });
+  if (!response.ok) throw new Error(await errorMessage(response, 'Unable to create officer account'));
+  const data = await response.json();
+  if (data.status === 'pending') return { pending: true, message: data.message };
+  setSessionToken(data.token);
+  return { user: data.user as User };
+};
+
+export interface ProfileChanges {
+  name?: string;
+  rank?: string;
+  unit?: string;
+  lat?: number;
+  lng?: number;
+}
+
+/** Save the signed-in officer's own profile. */
+export const updateProfile = async (changes: ProfileChanges): Promise<User> => {
+  const response = await apiFetch('/auth/me', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(changes),
+  });
+  if (!response.ok) throw new Error(await errorMessage(response, 'Could not save your profile'));
+  return (await response.json()).user as User;
+};
+
+/** Change the signed-in officer's password. */
+export const changePassword = async (currentPassword: string, newPassword: string) => {
+  const response = await apiFetch('/auth/password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+  if (!response.ok) throw new Error(await errorMessage(response, 'Could not change password'));
+};
 
 export const logoutUser = async () => {
   try {

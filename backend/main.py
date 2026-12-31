@@ -19,10 +19,24 @@ from __future__ import annotations
 #   POST /start-detection  — reset per-session counters             (signed in)
 #   GET  /settings         — model / threshold / alert classes      (signed in)
 #   POST /settings         — change model / threshold / classes     (admin)
-#   WS   /ws?token=        — live detection + alert broadcast       (signed in)
+#   PATCH /auth/me         — edit own name / rank / unit / position (officer)
+#   POST /auth/password    — change own password                    (officer)
+#   GET  /incidents        — shared incident list                   (signed in)
+#   POST /incidents        — create an incident                     (signed in)
+#   PATCH /incidents/{id}  — update an incident                     (signed in)
+#   DELETE /incidents/{id} — delete an incident                     (admin, commander)
+#   GET  /activity         — recent activity log                    (signed in)
+#   GET  /officers         — officer list with positions            (signed in)
+#   PUT  /me/location      — report own GPS position                (officer)
+#   GET  /admin/users      — all accounts                           (admin)
+#   PATCH /admin/users/{id}— approve / disable / change role        (admin)
+#   POST /admin/users/{id}/reset-password                           (admin)
+#   WS   /ws?token=        — live alerts, incidents, officers       (signed in)
 # ──────────────────────────────────────────────────────────────────────────────
 import asyncio
+import hashlib
 import os
+import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
@@ -40,6 +54,7 @@ from config import cfg
 from database import alert_db
 from detector import AVAILABLE_MODELS, ObjectDetector
 from email_service import EmailService
+from operations import IncidentError, operations
 
 
 def _now() -> datetime:
@@ -87,7 +102,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=cfg.ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -104,7 +119,8 @@ async def get_frame(name: str, _s: dict = Depends(auth.require_session)):
 
 
 # ── WebSocket connection pool ─────────────────────────────────────────────────
-active_connections: set[WebSocket] = set()
+# connection -> session subject (user id or 'admin')
+active_connections: dict[WebSocket, str] = {}
 
 
 async def broadcast(event: dict) -> None:
@@ -112,7 +128,18 @@ async def broadcast(event: dict) -> None:
         try:
             await connection.send_json(event)
         except Exception:
-            active_connections.discard(connection)
+            active_connections.pop(connection, None)
+
+
+async def disconnect_subject(subject: str) -> None:
+    """Close live connections of an account that was disabled."""
+    for connection, owner in list(active_connections.items()):
+        if owner == subject:
+            active_connections.pop(connection, None)
+            try:
+                await connection.close(code=4401)
+            except Exception:
+                pass
 
 
 # ── Session state ──────────────────────────────────────────────────────────────
@@ -126,6 +153,28 @@ VEHICLE_CLASSES = ("car", "truck", "bus", "motorcycle")
 
 # Cooldown tracking: detected class → last alert time
 _last_alert_time: dict[str, datetime] = {}
+
+# Tracking: stream → class → track ids already seen (each object counted once)
+_seen_tracks: dict[str, dict[str, set[int]]] = {}
+
+
+def _stream_key(session: dict) -> str:
+    """One tracking stream per signed-in browser session."""
+    return hashlib.sha256(session["token"].encode()).hexdigest()[:16]
+
+
+def _recount_unique() -> None:
+    people = vehicles = 0
+    for classes in _seen_tracks.values():
+        people += len(classes.get("person", ()))
+        vehicles += sum(len(classes.get(v, ())) for v in VEHICLE_CLASSES)
+    session_stats["total_people"] = people
+    session_stats["total_vehicles"] = vehicles
+
+
+def _gap_ok(cls_name: str) -> bool:
+    last = _last_alert_time.get(cls_name)
+    return last is None or (_now() - last).total_seconds() >= cfg.ALERT_MIN_GAP_SECS
 
 
 def _cooldown_ok(cls_name: str) -> bool:
@@ -168,13 +217,14 @@ async def websocket_endpoint(websocket: WebSocket, token: str = ""):
     if not await run_in_threadpool(auth.session_from_token, token):
         await websocket.close(code=4401)  # not signed in
         return
+    session = await run_in_threadpool(auth.session_from_token, token)
     await websocket.accept()
-    active_connections.add(websocket)
+    active_connections[websocket] = session["subject"] if session else ""
     try:
         while True:
             await websocket.receive_text()   # heartbeat / keep-alive
     except (WebSocketDisconnect, Exception):
-        active_connections.discard(websocket)
+        active_connections.pop(websocket, None)
 
 
 @app.get("/health", tags=["System"])
@@ -194,13 +244,16 @@ async def get_stats(_s: dict = Depends(auth.require_session)):
 
 
 @app.post("/start-detection", tags=["Detection"])
-async def start_detection(_s: dict = Depends(auth.require_session)):
-    """Reset per-session counters when a monitoring session begins."""
+async def start_detection(session: dict = Depends(auth.require_session)):
+    """Reset counters and the tracker when a monitoring session begins."""
     session_stats.update({
         "total_people": 0, "total_vehicles": 0, "total_alerts": 0,
         "start_time": _now().isoformat(),
     })
     _last_alert_time.clear()
+    _seen_tracks.clear()
+    if detector:
+        detector.reset_streams(_stream_key(session))
     return {"status": "ok", "message": "Detection session started."}
 
 
@@ -209,10 +262,10 @@ async def detect_objects(
     file: UploadFile = File(...),
     lat:  Optional[float] = Query(None, description="Device latitude"),
     lng:  Optional[float] = Query(None, description="Device longitude"),
-    _s: dict = Depends(auth.require_session),
+    session: dict = Depends(auth.require_session),
 ):
     """
-    Run YOLOv8 on one JPEG/PNG frame. If an alert class is detected and its
+    Run YOLOv8 (with object tracking) on one JPEG/PNG frame. If an alert class is detected and its
     cooldown has passed, the annotated frame is saved, an alert is stored and
     broadcast, and an email is sent in the background.
     """
@@ -227,21 +280,37 @@ async def detect_objects(
     location = _location(lat, lng)
 
     # Inference is CPU-heavy: keep it off the event loop
-    result = await run_in_threadpool(detector.detect, image_bytes)
+    stream = _stream_key(session)
+    result = await run_in_threadpool(detector.detect, image_bytes, stream)
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
 
     counts: dict[str, int]  = result["counts"]
     predictions: list[dict] = result["predictions"]
 
-    session_stats["total_people"]   += counts.get("person", 0)
-    session_stats["total_vehicles"] += sum(counts.get(v, 0) for v in VEHICLE_CLASSES)
+    # Tracking: which objects are new in this stream?
+    seen = _seen_tracks.setdefault(stream, {})
+    new_tracks: dict[str, int] = {}
+    for p in predictions:
+        track_id = p.get("track_id")
+        if track_id is None:
+            continue
+        ids = seen.setdefault(p["class"], set())
+        if track_id not in ids:
+            ids.add(track_id)
+            new_tracks[p["class"]] = new_tracks.get(p["class"], 0) + 1
+    _recount_unique()
+    unique_counts = {cls_name: len(ids) for cls_name, ids in seen.items()}
 
-    # Which alert classes are due (past cooldown)?
+    # Which alert classes are due? A newly tracked object alerts (after a short
+    # gap); objects without a track id fall back to the per-class cooldown.
     due: list[str] = []
     for p in predictions:
         cls_name = p["class"]
-        if p["is_alert"] and cls_name not in due and _cooldown_ok(cls_name):
+        if not p["is_alert"] or cls_name in due:
+            continue
+        tracked = p.get("track_id") is not None
+        if (tracked and new_tracks.get(cls_name) and _gap_ok(cls_name)) or (not tracked and _cooldown_ok(cls_name)):
             due.append(cls_name)
 
     frame_url: Optional[str] = None
@@ -269,6 +338,8 @@ async def detect_objects(
     return {
         "status":          "success",
         "counts":          counts,
+        "unique_counts":   unique_counts,
+        "new_tracks":      new_tracks,
         "predictions":     predictions,
         "alert_triggered": result["alert_triggered"],
         "alert_sent":      bool(alerts),
@@ -344,6 +415,10 @@ async def auth_login(data: LoginIn):
     if not user:
         await asyncio.sleep(0.5)
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    if user["status"] == "pending":
+        raise HTTPException(status_code=403, detail="Your account is waiting for admin approval.")
+    if user["status"] != "active":
+        raise HTTPException(status_code=403, detail="This account has been disabled. Contact your admin.")
     token = await run_in_threadpool(auth.issue_user_token, user)
     return {"status": "success", "role": user["role"], "token": token, "user": auth.public_user(user)}
 
@@ -358,7 +433,12 @@ async def auth_register(data: RegisterIn):
     user = await run_in_threadpool(
         auth.accounts.create_user, data.email, data.password, data.name, data.rank, data.unit,
         location["lat"] if location else None, location["lng"] if location else None,
+        "pending" if cfg.SIGNUP_APPROVAL else "active",
     )
+    await run_in_threadpool(operations.log, f"u{user['id']}", user["name"], "Created an account")
+    if user["status"] == "pending":
+        await broadcast({"type": "user_pending", "user": auth.admin_user_view(user)})
+        return {"status": "pending", "message": "Account created. An admin must approve it before you can sign in."}
     token = await run_in_threadpool(auth.issue_user_token, user)
     return {"status": "success", "role": user["role"], "token": token, "user": auth.public_user(user)}
 
@@ -367,10 +447,7 @@ async def auth_register(data: RegisterIn):
 async def auth_me(session: dict = Depends(auth.require_session)):
     if session["role"] == "admin":
         return {"role": "admin", "user": auth.admin_profile()}
-    user = await run_in_threadpool(auth.accounts.get_user, int(session["subject"]))
-    if not user:
-        await run_in_threadpool(auth.revoke_token, session["token"])
-        raise HTTPException(status_code=401, detail="Account no longer exists.")
+    user = session["user"]
     return {"role": user["role"], "user": auth.public_user(user)}
 
 
@@ -435,6 +512,206 @@ async def update_settings(data: SettingsIn, _token: str = Depends(auth.require_a
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to apply settings: {exc}")
     return {"status": "success", "message": "Settings updated successfully", "settings": updated}
+
+
+# ── Helpers for officer/admin identity ────────────────────────────────────────
+
+def _actor(session: dict) -> tuple[str, str]:
+    if session["role"] == "admin":
+        return "admin", auth.admin_profile()["name"]
+    user = session["user"]
+    return f"u{user['id']}", user["name"]
+
+
+def _role(session: dict) -> str:
+    return "admin" if session["role"] == "admin" else session["user"]["role"]
+
+
+def _user_id(raw: str) -> int:
+    try:
+        return int(raw.lstrip("u"))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+
+# ── Own profile ───────────────────────────────────────────────────────────────
+
+class ProfileIn(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=80)
+    rank: Optional[str] = Field(None, min_length=1, max_length=40)
+    unit: Optional[str] = Field(None, min_length=1, max_length=80)
+    lat: Optional[float] = Field(None, ge=-90, le=90)
+    lng: Optional[float] = Field(None, ge=-180, le=180)
+
+
+@app.patch("/auth/me", tags=["Auth"])
+async def update_me(data: ProfileIn, session: dict = Depends(auth.require_session)):
+    if session["role"] == "admin":
+        raise HTTPException(status_code=400, detail="The admin profile is fixed.")
+    changes = {k: (v.strip() if isinstance(v, str) else v) for k, v in data.model_dump(exclude_none=True).items()}
+    if (changes.get("lat") is None) != (changes.get("lng") is None):
+        raise HTTPException(status_code=400, detail="Send both lat and lng.")
+    user = await run_in_threadpool(lambda: auth.accounts.update_user(session["user"]["id"], **changes))
+    officer = auth.public_user(user)  # type: ignore[arg-type]
+    await broadcast({"type": "officer", "officer": officer})
+    return {"user": officer}
+
+
+# ── Password ──────────────────────────────────────────────────────────────────
+
+class PasswordIn(BaseModel):
+    current_password: str = Field(..., max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+@app.post("/auth/password", tags=["Auth"])
+async def change_password(data: PasswordIn, session: dict = Depends(auth.require_session)):
+    if session["role"] == "admin":
+        raise HTTPException(status_code=400, detail="The admin password is set in .env (python backend/hash_password.py).")
+    user = session["user"]
+    if not await run_in_threadpool(auth.verify_password, data.current_password, user["password_hash"]):
+        await asyncio.sleep(0.5)
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    await run_in_threadpool(auth.accounts.update_user, user["id"], password_hash=auth.hash_password(data.new_password))
+    # sign out other devices
+    await run_in_threadpool(auth.accounts.revoke_user_sessions, user["id"], session["token"])
+    return {"status": "success"}
+
+
+# ── Incidents (shared) ────────────────────────────────────────────────────────
+
+@app.get("/incidents", tags=["Incidents"])
+async def list_incidents(_s: dict = Depends(auth.require_session)):
+    return {"incidents": await run_in_threadpool(operations.list_incidents)}
+
+
+@app.post("/incidents", tags=["Incidents"])
+async def create_incident(data: dict, session: dict = Depends(auth.require_session)):
+    actor_id, actor_name = _actor(session)
+    try:
+        incident = await run_in_threadpool(operations.create_incident, data, actor_id)
+    except IncidentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    log = await run_in_threadpool(operations.log, actor_id, actor_name, f"Opened incident: {incident['title']}", incident["id"])
+    await broadcast({"type": "incident", "incident": incident})
+    await broadcast({"type": "activity", "log": log})
+    return {"incident": incident}
+
+
+@app.patch("/incidents/{incident_id}", tags=["Incidents"])
+async def update_incident(incident_id: str, data: dict, session: dict = Depends(auth.require_session)):
+    before = await run_in_threadpool(operations.get_incident, incident_id)
+    if not before:
+        raise HTTPException(status_code=404, detail="Incident not found.")
+    try:
+        incident = await run_in_threadpool(operations.update_incident, incident_id, data)
+    except IncidentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    actor_id, actor_name = _actor(session)
+    if incident and incident.get("status") != before.get("status"):
+        action = f"Set “{incident['title']}” to {incident['status'].replace('-', ' ')}"
+    elif incident and incident.get("assignedOfficer") != before.get("assignedOfficer"):
+        action = f"Assigned {incident.get('assignedOfficer')} to “{incident['title']}”"
+    else:
+        action = f"Updated “{incident['title']}”" if incident else "Updated an incident"
+    log = await run_in_threadpool(operations.log, actor_id, actor_name, action, incident_id)
+    await broadcast({"type": "incident", "incident": incident})
+    await broadcast({"type": "activity", "log": log})
+    return {"incident": incident}
+
+
+@app.delete("/incidents/{incident_id}", tags=["Incidents"])
+async def delete_incident(incident_id: str, session: dict = Depends(auth.require_session)):
+    if _role(session) not in ("admin", "commander"):
+        raise HTTPException(status_code=403, detail="Only an admin or commander can delete incidents.")
+    incident = await run_in_threadpool(operations.get_incident, incident_id)
+    if not incident or not await run_in_threadpool(operations.delete_incident, incident_id):
+        raise HTTPException(status_code=404, detail="Incident not found.")
+    actor_id, actor_name = _actor(session)
+    log = await run_in_threadpool(operations.log, actor_id, actor_name, f"Deleted “{incident['title']}”", incident_id)
+    await broadcast({"type": "incident_deleted", "id": incident_id})
+    await broadcast({"type": "activity", "log": log})
+    return {"status": "success"}
+
+
+@app.get("/activity", tags=["Incidents"])
+async def activity(limit: int = Query(50, ge=1, le=200), _s: dict = Depends(auth.require_session)):
+    return {"activity": await run_in_threadpool(operations.activity, limit)}
+
+
+# ── Officers ──────────────────────────────────────────────────────────────────
+
+@app.get("/officers", tags=["Officers"])
+async def officers(_s: dict = Depends(auth.require_session)):
+    users = await run_in_threadpool(auth.accounts.list_users)
+    return {"officers": [auth.public_user(u) for u in users if u["status"] == "active"]}
+
+
+class LocationIn(BaseModel):
+    lat: float = Field(..., ge=-90, le=90)
+    lng: float = Field(..., ge=-180, le=180)
+
+
+@app.put("/me/location", tags=["Officers"])
+async def update_my_location(data: LocationIn, session: dict = Depends(auth.require_session)):
+    if session["role"] == "admin":
+        return {"status": "ignored"}
+    user = await run_in_threadpool(
+        auth.accounts.update_user, session["user"]["id"], lat=data.lat, lng=data.lng, last_seen=_now().isoformat()
+    )
+    officer = auth.public_user(user)  # type: ignore[arg-type]
+    await broadcast({"type": "officer", "officer": officer})
+    return {"officer": officer}
+
+
+# ── Admin: user management ────────────────────────────────────────────────────
+
+@app.get("/admin/users", tags=["Admin"])
+async def admin_users(_t: str = Depends(auth.require_admin)):
+    users = await run_in_threadpool(auth.accounts.list_users)
+    return {"users": [auth.admin_user_view(u) for u in users], "signup_approval": cfg.SIGNUP_APPROVAL}
+
+
+class UserPatchIn(BaseModel):
+    status: Optional[str] = Field(None, pattern="^(active|disabled)$")
+    role: Optional[str] = Field(None, pattern="^(officer|commander)$")
+
+
+@app.patch("/admin/users/{user_id}", tags=["Admin"])
+async def admin_update_user(user_id: str, data: UserPatchIn, _t: str = Depends(auth.require_admin)):
+    uid = _user_id(user_id)
+    user = await run_in_threadpool(auth.accounts.get_user, uid)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    changes = data.model_dump(exclude_none=True)
+    if not changes:
+        raise HTTPException(status_code=400, detail="Nothing to change.")
+    updated = await run_in_threadpool(lambda: auth.accounts.update_user(uid, **changes))
+    if changes.get("status") == "disabled":
+        await run_in_threadpool(auth.accounts.revoke_user_sessions, uid)
+        await disconnect_subject(str(uid))
+    verb = {"active": "Approved" if user["status"] == "pending" else "Enabled", "disabled": "Disabled"}.get(
+        changes.get("status", ""), "Updated")
+    if "role" in changes and "status" not in changes:
+        verb = f"Made {changes['role']}:"
+    log = await run_in_threadpool(operations.log, "admin", auth.admin_profile()["name"], f"{verb} {user['name']}")
+    await broadcast({"type": "activity", "log": log})
+    await broadcast({"type": "officer", "officer": auth.public_user(updated)})  # type: ignore[arg-type]
+    return {"user": auth.admin_user_view(updated)}  # type: ignore[arg-type]
+
+
+@app.post("/admin/users/{user_id}/reset-password", tags=["Admin"])
+async def admin_reset_password(user_id: str, _t: str = Depends(auth.require_admin)):
+    uid = _user_id(user_id)
+    user = await run_in_threadpool(auth.accounts.get_user, uid)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    temporary = "-".join(secrets.token_hex(2) for _ in range(3))  # e.g. 3f9a-07c2-b81e
+    await run_in_threadpool(auth.accounts.update_user, uid, password_hash=auth.hash_password(temporary))
+    await run_in_threadpool(auth.accounts.revoke_user_sessions, uid)
+    await disconnect_subject(str(uid))
+    await run_in_threadpool(operations.log, "admin", auth.admin_profile()["name"], f"Reset the password of {user['name']}")
+    return {"temporary_password": temporary}
 
 
 if __name__ == "__main__":

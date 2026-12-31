@@ -1,6 +1,6 @@
 import React, { createContext, ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import { User } from '../types';
-import { loginUser, logoutUser, restoreSession, signupUser } from '../services/authService';
+import { loginUser, logoutUser, ProfileChanges, restoreSession, signupUser, updateProfile as saveProfile } from '../services/authService';
 
 interface AuthContextType {
   user: User | null;
@@ -8,8 +8,11 @@ interface AuthContextType {
   loading: boolean;
   /** Resolves to the signed-in user, or null on failure (see `error`). */
   login: (identifier: string, password: string) => Promise<User | null>;
-  signup: (userData: Partial<User>, password: string) => Promise<boolean>;
+  /** 'signed-in', 'pending' (waits for admin approval) or 'failed' */
+  signup: (userData: Partial<User>, password: string) => Promise<'signed-in' | 'pending' | 'failed'>;
   logout: () => Promise<void>;
+  /** Save own profile; throws with a readable message on failure. */
+  updateProfile: (changes: ProfileChanges) => Promise<User>;
   error: string | null;
   clearError: () => void;
   hasRole: (...roles: User['role'][]) => boolean;
@@ -48,11 +51,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const signup = async (userData: Partial<User>, password: string) => {
     setError(null);
     try {
-      setUser(await signupUser(userData, password));
-      return true;
+      const result = await signupUser(userData, password);
+      if ('pending' in result) return 'pending' as const;
+      setUser(result.user);
+      return 'signed-in' as const;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create officer account');
-      return false;
+      return 'failed' as const;
     }
   };
 
@@ -61,8 +66,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setUser(null);
   };
 
+  const updateProfile = async (changes: ProfileChanges) => {
+    const updated = await saveProfile(changes);
+    setUser(updated);
+    return updated;
+  };
+
   const value = useMemo<AuthContextType>(() => ({
     user,
+    updateProfile,
     isAuthenticated: !!user,
     loading,
     login,

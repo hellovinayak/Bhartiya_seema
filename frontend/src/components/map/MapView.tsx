@@ -266,7 +266,7 @@ const MapView: React.FC<MapViewProps> = ({
     if (!liveGpsEnabled || gpsState.status !== 'active' || !gpsState.position || !user) return;
 
     const now = Date.now();
-    if (now - lastGpsPublishAt.current < 5000) return;
+    if (now - lastGpsPublishAt.current < 15000) return;
     lastGpsPublishAt.current = now;
 
     updateUserLocation(user, {

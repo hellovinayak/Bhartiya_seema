@@ -35,6 +35,7 @@ interface Prediction {
   score: number;
   bbox: [number, number, number, number];
   is_alert: boolean;
+  track_id?: number | null;
 }
 
 interface BackendAlert {
@@ -340,7 +341,7 @@ const SurveillancePage: React.FC = () => {
         predictions.forEach((p) => {
           const [x, y, w, h] = p.bbox;
           const color        = nightVisionRef.current ? (p.is_alert ? '#ff4d4d' : '#39ff6a') : (BOX_COLORS[p.class] ?? BOX_COLORS._default);
-          const label        = `${p.class.toUpperCase()}  ${Math.round(p.score * 100)}%`;
+          const label        = `${p.class.toUpperCase()}${p.track_id != null ? ` #${p.track_id}` : ''}  ${Math.round(p.score * 100)}%`;
 
           ctx.strokeStyle = color;
           ctx.lineWidth   = 2.5;
@@ -594,8 +595,8 @@ const SurveillancePage: React.FC = () => {
                   <div className="grid grid-cols-3 gap-3">
                     {([
                       ['Alerts', sessionStats.total_alerts, <Bell key="b" className="h-4 w-4" />],
-                      ['People seen', sessionStats.total_people, <Users key="u" className="h-4 w-4" />],
-                      ['Vehicles seen', sessionStats.total_vehicles, <Truck key="t" className="h-4 w-4" />],
+                      ['People', sessionStats.total_people, <Users key="u" className="h-4 w-4" />],
+                      ['Vehicles', sessionStats.total_vehicles, <Truck key="t" className="h-4 w-4" />],
                     ] as const).map(([label, val, icon]) => (
                       <div key={label} className="rounded-lg border border-line p-3">
                         <div className="text-gray-400">{icon}</div>
@@ -604,7 +605,7 @@ const SurveillancePage: React.FC = () => {
                       </div>
                     ))}
                   </div>
-                  <p className="text-[11px] text-gray-400">People/vehicles are counted per analysed frame this session.</p>
+                  <p className="text-[11px] text-gray-400">Each person or vehicle is tracked and counted once per session.</p>
                 </div>
               </section>
 

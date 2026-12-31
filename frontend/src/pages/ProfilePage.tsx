@@ -1,293 +1,197 @@
 import React, { useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { User, Mail, Shield, MapPin, Save, Camera } from 'lucide-react';
+import { Check, LocateFixed } from 'lucide-react';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
 import { useAuth } from '../contexts/AuthContext';
-import type { User as UserProfile } from '../types';
+import { changePassword } from '../services/authService';
+import { PageHeader, timeAgo } from '../components/ui';
+import type { User } from '../types';
+
+const RANKS = ['Lieutenant', 'Captain', 'Major', 'Lieutenant Colonel', 'Colonel', 'Brigadier', 'Major General', 'Lieutenant General'];
 
 const ProfilePage: React.FC = () => {
-  const { user, isAuthenticated } = useAuth();
-
-  // If not authenticated, redirect to login
-  if (!isAuthenticated || !user) {
-    return <Navigate to="/login" replace />;
-  }
-
-  return <ProfileForm user={user} />;
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  return (
+    <div className="min-h-screen flex flex-col">
+      <Header />
+      <main className="flex-grow px-4 py-6 lg:px-6">
+        <div className="mx-auto max-w-[960px]">
+          <PageHeader title="Profile" subtitle={user.email} />
+          {user.role === 'admin' ? <AdminNote /> : (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+              <div className="lg:col-span-2"><DetailsForm user={user} /></div>
+              <div className="space-y-6">
+                <AccountPanel user={user} />
+                <PasswordForm />
+              </div>
+            </div>
+          )}
+        </div>
+      </main>
+      <Footer />
+    </div>
+  );
 };
 
-const ProfileForm: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const [saving, setSaving] = useState(false);
-  const [success, setSuccess] = useState(false);
+const AdminNote: React.FC = () => (
+  <section className="panel p-5 text-sm text-ink-muted">
+    The admin account is set in the server’s <code className="font-mono text-ink">.env</code> file.
+    To change its password, run <code className="font-mono text-ink">python backend/hash_password.py</code> and
+    update <code className="font-mono text-ink">ADMIN_PASSWORD_HASH</code>.
+  </section>
+);
 
-  const [formData, setFormData] = useState({
+const DetailsForm: React.FC<{ user: User }> = ({ user }) => {
+  const { updateProfile } = useAuth();
+  const [form, setForm] = useState({
     name: user.name,
-    email: user.email,
-    phone: '',
-    unit: user.unit,
     rank: user.rank,
-    location: {
-      lat: user.location.lat,
-      lng: user.location.lng
-    }
+    unit: user.unit,
+    lat: String(user.location.lat),
+    lng: String(user.location.lng),
   });
-  
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: value
-    }));
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
+
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    setForm((f) => ({ ...f, [key]: e.target.value }));
+    setSaved(false);
   };
-  
-  const handleLocationChange = (field: 'lat' | 'lng', value: string) => {
-    const numValue = parseFloat(value);
-    if (!isNaN(numValue)) {
-      setFormData(prev => ({
-        ...prev,
-        location: {
-          ...prev.location,
-          [field]: numValue
-        }
-      }));
-    }
+
+  const useMyLocation = () => {
+    if (!navigator.geolocation) return setError('This browser cannot read your location.');
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setForm((f) => ({ ...f, lat: pos.coords.latitude.toFixed(6), lng: pos.coords.longitude.toFixed(6) }));
+        setLocating(false);
+        setSaved(false);
+      },
+      () => {
+        setError('Location permission was denied.');
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 10_000 },
+    );
   };
-  
-  const handleSubmit = async (e: React.FormEvent) => {
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const lat = Number(form.lat);
+    const lng = Number(form.lng);
+    if (!form.name.trim() || !form.unit.trim()) return setError('Name and unit are required.');
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      return setError('Enter a valid latitude and longitude.');
+    }
     setSaving(true);
-    
-    // Simulate API call to update profile
+    setError(null);
     try {
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      setSuccess(true);
-      
-      // Hide success message after 3 seconds
-      setTimeout(() => {
-        setSuccess(false);
-      }, 3000);
-    } catch (error) {
-      console.error('Error updating profile:', error);
+      await updateProfile({ name: form.name.trim(), rank: form.rank, unit: form.unit.trim(), lat, lng });
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save');
     } finally {
       setSaving(false);
     }
   };
-  
+
   return (
-    <div className="min-h-screen flex flex-col">
-      <Header />
-      
-      <main className="flex-grow px-4 lg:px-6 py-6">
-        <div className="mx-auto max-w-[1400px]">
-          <h1 className="text-2xl font-semibold text-ink mb-6">My Profile</h1>
-          
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2">
-              <form onSubmit={handleSubmit} className="bg-white rounded-lg border border-line overflow-hidden">
-                <div className="border-b px-6 py-3">
-                  <h2 className="text-lg font-semibold">Profile Information</h2>
-                </div>
-                
-                <div className="p-6 space-y-6">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                      <label htmlFor="name" className="form-label flex items-center">
-                        <User className="h-4 w-4 mr-1" />
-                        Full Name
-                      </label>
-                      <input
-                        type="text"
-                        id="name"
-                        name="name"
-                        className="form-input"
-                        value={formData.name}
-                        onChange={handleChange}
-                      />
-                    </div>
-                    
-                    <div>
-                      <label htmlFor="email" className="form-label flex items-center">
-                        <Mail className="h-4 w-4 mr-1" />
-                        Email
-                      </label>
-                      <input
-                        type="email"
-                        id="email"
-                        name="email"
-                        className="form-input"
-                        value={formData.email}
-                        onChange={handleChange}
-                      />
-                    </div>
-                  </div>
-                  
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                      <label htmlFor="phone" className="form-label">Phone Number</label>
-                      <input
-                        type="tel"
-                        id="phone"
-                        name="phone"
-                        className="form-input"
-                        value={formData.phone}
-                        onChange={handleChange}
-                      />
-                    </div>
-                    
-                    <div>
-                      <label htmlFor="rank" className="form-label flex items-center">
-                        <Shield className="h-4 w-4 mr-1" />
-                        Rank
-                      </label>
-                      <select
-                        id="rank"
-                        name="rank"
-                        className="form-input"
-                        value={formData.rank}
-                        onChange={handleChange}
-                      >
-                        <option value="Lieutenant">Lieutenant</option>
-                        <option value="Captain">Captain</option>
-                        <option value="Major">Major</option>
-                        <option value="Lieutenant Colonel">Lieutenant Colonel</option>
-                        <option value="Colonel">Colonel</option>
-                        <option value="Brigadier">Brigadier</option>
-                        <option value="Major General">Major General</option>
-                        <option value="Lieutenant General">Lieutenant General</option>
-                      </select>
-                    </div>
-                  </div>
-                  
-                  <div>
-                    <label htmlFor="unit" className="form-label">Unit/Division</label>
-                    <input
-                      type="text"
-                      id="unit"
-                      name="unit"
-                      className="form-input"
-                      value={formData.unit}
-                      onChange={handleChange}
-                    />
-                  </div>
-                  
-                  <div>
-                    <label className="form-label flex items-center">
-                      <MapPin className="h-4 w-4 mr-1" />
-                      Current Location
-                    </label>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label htmlFor="latitude" className="form-label text-xs">Latitude</label>
-                        <input
-                          type="number"
-                          id="latitude"
-                          step="0.0001"
-                          className="form-input"
-                          value={formData.location.lat}
-                          onChange={(e) => handleLocationChange('lat', e.target.value)}
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="longitude" className="form-label text-xs">Longitude</label>
-                        <input
-                          type="number"
-                          id="longitude"
-                          step="0.0001"
-                          className="form-input"
-                          value={formData.location.lng}
-                          onChange={(e) => handleLocationChange('lng', e.target.value)}
-                        />
-                      </div>
-                    </div>
-                    <p className="text-xs text-gray-500 mt-1">
-                      <MapPin className="h-3 w-3 inline mr-1" />
-                      These coordinates will be used to determine which alerts you receive based on proximity.
-                    </p>
-                  </div>
-                  
-                  {success && (
-                    <div className="alert-success">
-                      Profile updated successfully!
-                    </div>
-                  )}
-                  
-                  <div className="pt-4">
-                    <button
-                      type="submit"
-                      className="btn btn-primary w-full flex items-center justify-center"
-                      disabled={saving}
-                    >
-                      {saving ? (
-                        <>
-                          <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                          </svg>
-                          Saving...
-                        </>
-                      ) : (
-                        <>
-                          <Save className="h-4 w-4 mr-1" />
-                          Save Changes
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </form>
-            </div>
-            
-            <div>
-              <div className="bg-white rounded-lg border border-line overflow-hidden">
-                <div className="border-b px-6 py-3">
-                  <h2 className="text-lg font-semibold">Photo</h2>
-                </div>
-                <div className="p-6 flex flex-col items-center">
-                  <div className="relative mb-4">
-                    <img
-                      src={user.avatar || `https://ui-avatars.com/api/?name=${user.name.replace(' ', '+')}&background=random`}
-                      alt={user.name}
-                      className="rounded-full h-40 w-40 object-cover"
-                    />
-                    <button className="absolute bottom-0 right-0 bg-army-green-600 text-white p-2 rounded-full shadow-md hover:bg-army-green-700 transition-colors">
-                      <Camera className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <h3 className="text-lg font-semibold">{user.name}</h3>
-                  <p className="text-ink-muted mb-4">{user.rank}, {user.unit}</p>
-                  
-                </div>
-              </div>
-              
-              <div className="bg-white rounded-lg border border-line overflow-hidden mt-6">
-                <div className="border-b px-6 py-3">
-                  <h2 className="text-lg font-semibold">Account</h2>
-                </div>
-                <div className="p-6">
-                  <ul className="space-y-3 text-sm">
-                    <li className="flex justify-between">
-                      <span className="text-ink-muted">Email:</span>
-                      <span className="font-medium">{user.email}</span>
-                    </li>
-                    <li className="flex justify-between">
-                      <span className="text-ink-muted">Role:</span>
-                      <span className="font-medium capitalize">{user.role}</span>
-                    </li>
-                    <li className="flex justify-between">
-                      <span className="text-ink-muted">Status:</span>
-                      <span className="font-medium text-green-600">Active</span>
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            </div>
+    <form onSubmit={submit} className="panel">
+      <div className="panel-header"><h2 className="panel-title">Details</h2></div>
+      <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
+        <label className="sm:col-span-2">
+          <span className="form-label">Full name</span>
+          <input className="form-input" value={form.name} onChange={set('name')} autoComplete="name" />
+        </label>
+        <label>
+          <span className="form-label">Rank</span>
+          <select className="form-input" value={form.rank} onChange={set('rank')}>
+            {!RANKS.includes(form.rank) && <option value={form.rank}>{form.rank}</option>}
+            {RANKS.map((r) => <option key={r} value={r}>{r}</option>)}
+          </select>
+        </label>
+        <label>
+          <span className="form-label">Unit</span>
+          <input className="form-input" value={form.unit} onChange={set('unit')} />
+        </label>
+        <div className="sm:col-span-2">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="form-label mb-0">Base position</span>
+            <button type="button" onClick={useMyLocation} disabled={locating} className="btn btn-ghost h-7 px-2 text-xs">
+              <LocateFixed className="h-3.5 w-3.5" /> {locating ? 'Locating…' : 'Use my location'}
+            </button>
           </div>
+          <div className="grid grid-cols-2 gap-4">
+            <input className="form-input num" value={form.lat} onChange={set('lat')} aria-label="Latitude" inputMode="decimal" />
+            <input className="form-input num" value={form.lng} onChange={set('lng')} aria-label="Longitude" inputMode="decimal" />
+          </div>
+          <p className="mt-1.5 text-xs text-ink-faint">Shown on the map and used to suggest the nearest officer for an incident.</p>
         </div>
-      </main>
-      
-      <Footer />
-    </div>
+      </div>
+      <div className="flex items-center justify-end gap-3 border-t border-line px-5 py-3">
+        {error && <span className="mr-auto text-sm text-sev-critical">{error}</span>}
+        {saved && <span className="inline-flex items-center gap-1 text-sm text-green-700"><Check className="h-4 w-4" /> Saved</span>}
+        <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+      </div>
+    </form>
+  );
+};
+
+const AccountPanel: React.FC<{ user: User }> = ({ user }) => (
+  <section className="panel">
+    <div className="panel-header"><h2 className="panel-title">Account</h2></div>
+    <dl className="divide-y divide-line px-5 text-sm">
+      <div className="flex justify-between py-2.5"><dt className="text-ink-muted">Role</dt><dd className="capitalize">{user.role}</dd></div>
+      <div className="flex justify-between py-2.5"><dt className="text-ink-muted">Email</dt><dd className="truncate pl-4">{user.email}</dd></div>
+      <div className="flex justify-between py-2.5"><dt className="text-ink-muted">Last active</dt><dd>{user.lastSeen ? timeAgo(user.lastSeen) : '—'}</dd></div>
+    </dl>
+  </section>
+);
+
+const PasswordForm: React.FC = () => {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (next.length < 8) return setMessage({ ok: false, text: 'Use at least 8 characters.' });
+    if (next !== confirm) return setMessage({ ok: false, text: 'New passwords do not match.' });
+    setBusy(true);
+    setMessage(null);
+    try {
+      await changePassword(current, next);
+      setCurrent('');
+      setNext('');
+      setConfirm('');
+      setMessage({ ok: true, text: 'Password changed. Other devices were signed out.' });
+    } catch (err) {
+      setMessage({ ok: false, text: err instanceof Error ? err.message : 'Could not change password' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="panel">
+      <div className="panel-header"><h2 className="panel-title">Change password</h2></div>
+      <div className="space-y-3 p-5">
+        <input type="password" className="form-input" placeholder="Current password" autoComplete="current-password"
+          value={current} onChange={(e) => setCurrent(e.target.value)} aria-label="Current password" required />
+        <input type="password" className="form-input" placeholder="New password" autoComplete="new-password"
+          value={next} onChange={(e) => setNext(e.target.value)} aria-label="New password" required />
+        <input type="password" className="form-input" placeholder="Repeat new password" autoComplete="new-password"
+          value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-label="Repeat new password" required />
+        {message && <p className={`text-sm ${message.ok ? 'text-green-700' : 'text-sev-critical'}`}>{message.text}</p>}
+        <button type="submit" className="btn btn-secondary w-full" disabled={busy}>{busy ? 'Changing…' : 'Change password'}</button>
+      </div>
+    </form>
   );
 };
 

@@ -40,6 +40,8 @@ class Config:
     SESSION_TTL_DAYS:    int = int(os.environ.get("SESSION_TTL_DAYS", "7"))
     # Allow anyone to create an officer account from the sign-up page
     ALLOW_SIGNUP:        bool = os.environ.get("ALLOW_SIGNUP", "true").lower() in ("1", "true", "yes")
+    # New sign-ups wait for an admin to approve them before they can sign in
+    SIGNUP_APPROVAL:     bool = os.environ.get("SIGNUP_APPROVAL", "true").lower() in ("1", "true", "yes")
 
     # ── CORS ──────────────────────────────────────────────────────────────────
     ALLOWED_ORIGINS: list[str] = _csv(
@@ -49,6 +51,10 @@ class Config:
     # ── Detection ─────────────────────────────────────────────────────────────
     MIN_CONFIDENCE:        float = float(os.environ.get("MIN_CONFIDENCE", "0.40"))
     ALERT_COOLDOWN_SECS:   int   = int(os.environ.get("ALERT_COOLDOWN_SECS", "60"))
+    # With tracking, a *new* person/vehicle alerts again after this many seconds
+    ALERT_MIN_GAP_SECS:    int   = int(os.environ.get("ALERT_MIN_GAP_SECS", "10"))
+    # Track objects across frames (ByteTrack) to count each one once
+    TRACKING:              bool  = os.environ.get("TRACKING", "true").lower() in ("1", "true", "yes")
     YOLO_MODEL:            str   = os.environ.get("YOLO_MODEL", "yolov8n.pt")
     # Classes that raise an alert (email + stored record). Other detections are
     # still drawn and counted, but do not alert.

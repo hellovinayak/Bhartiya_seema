@@ -37,6 +37,8 @@ export interface BorderIncident {
   assignedOfficer?: string;
   media?: IncidentMedia[];
   updates: IncidentUpdate[];
+  /** Alert this incident was opened from (e.g. 'srv-12') */
+  alertId?: string;
   createdAt?: string;
   updatedAt?: string;
 }

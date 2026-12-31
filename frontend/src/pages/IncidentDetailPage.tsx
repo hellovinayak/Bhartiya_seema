@@ -11,7 +11,7 @@ import { BorderIncident, IncidentUpdate } from '../types';
 const IncidentDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
-  const { incidents, getIncidentDetails, updateIncident: saveIncidentUpdate } = useAlerts();
+  const { incidents, getIncidentDetails, updateIncident: saveIncidentUpdate, loading: dataLoading } = useAlerts();
   const navigate = useNavigate();
   
   const [incident, setIncident] = useState<BorderIncident | null>(null);
@@ -26,10 +26,10 @@ const IncidentDetailPage: React.FC = () => {
       setIncident(foundIncident);
       setError(null);
     } else {
-      if (incidents.length > 0) setError('Incident not found');
+      if (!dataLoading) setError('Incident not found');
     }
-    setLoading(false);
-  }, [getIncidentDetails, id, incidents]);
+    setLoading(!foundIncident && dataLoading);
+  }, [getIncidentDetails, id, incidents, dataLoading]);
   
   const handleBack = () => {
     navigate('/incidents');

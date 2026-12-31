@@ -49,8 +49,17 @@ export const toAlert = (record: BackendAlertRecord, read: boolean): Alert => ({
   emailSent: record.email_sent,
 });
 
+/** Other live events on the same socket (incidents, officers, activity…). */
+export interface LiveEvent {
+  type: string;
+  [key: string]: unknown;
+}
+
 interface Handlers {
   onSnapshot: (records: BackendAlertRecord[]) => void;
+  /** Called after each (re)connect so other data can be refreshed. */
+  onConnected?: () => void;
+  onEvent?: (event: LiveEvent) => void;
   onAlert: (record: BackendAlertRecord) => void;
   onEmailStatus: (id: number, sent: boolean) => void;
   onStatus: (status: FeedStatus) => void;
@@ -93,13 +102,15 @@ export const subscribeBackendAlerts = (handlers: Handlers, limit = 200) => {
     ws.onopen = () => {
       handlers.onStatus('live');
       loadHistory();
+      handlers.onConnected?.();
       heartbeat = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send('ping'), 25_000);
     };
     ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
         if (data.type === 'alert' && data.alert) handlers.onAlert(data.alert);
-        if (data.type === 'alert_email') handlers.onEmailStatus(data.id, !!data.email_sent);
+        else if (data.type === 'alert_email') handlers.onEmailStatus(data.id, !!data.email_sent);
+        else if (data.type) handlers.onEvent?.(data);
       } catch {
         /* ignore malformed messages */
       }

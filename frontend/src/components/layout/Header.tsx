@@ -7,7 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell, Eye, FileWarning, LayoutDashboard, LogOut, Map as MapIcon, Menu,
-  ShieldCheck, Shield, User as UserIcon, X,
+  ShieldCheck, Shield, User as UserIcon, Users, X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAlerts } from '../../contexts/AlertContext';
@@ -31,6 +31,7 @@ const TITLES: [RegExp, string][] = [
   [/^\/map/, 'Map'],
   [/^\/profile/, 'Profile'],
   [/^\/admin\/dashboard/, 'Command'],
+  [/^\/admin\/users/, 'Users'],
 ];
 
 const useEngineStatus = () => {
@@ -65,12 +66,16 @@ const StatusRow: React.FC<{ label: string; ok: boolean | null; okText: string; b
 
 const Sidebar: React.FC<{ onNavigate: () => void }> = ({ onNavigate }) => {
   const { user, logout } = useAuth();
-  const { unreadCount, feedStatus } = useAlerts();
+  const { unreadCount, feedStatus, pendingSignups } = useAlerts();
   const engineOnline = useEngineStatus();
   const navigate = useNavigate();
 
   const items = user?.role === 'admin'
-    ? [...NAV, { to: '/admin/dashboard', label: 'Command', icon: ShieldCheck }]
+    ? [
+      ...NAV,
+      { to: '/admin/dashboard', label: 'Command', icon: ShieldCheck },
+      { to: '/admin/users', label: 'Users', icon: Users, badge: 'users' as const },
+    ]
     : NAV;
 
   return (
@@ -101,9 +106,14 @@ const Sidebar: React.FC<{ onNavigate: () => void }> = ({ onNavigate }) => {
                 {isActive && <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-saffron" />}
                 <Icon className="h-4 w-4 shrink-0" />
                 <span className="flex-1">{label}</span>
-                {'badge' in rest && unreadCount > 0 && (
+                {'badge' in rest && rest.badge === 'alerts' && unreadCount > 0 && (
                   <span className="num rounded bg-sev-critical px-1.5 text-[11px] leading-5 text-white">
                     {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
+                {'badge' in rest && rest.badge === 'users' && pendingSignups > 0 && (
+                  <span className="num rounded bg-amber-500 px-1.5 text-[11px] leading-5 text-army-green-950" title="Waiting for approval">
+                    {pendingSignups}
                   </span>
                 )}
               </>

@@ -1,29 +1,31 @@
-import React, { createContext, ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityLog, Alert, BorderIncident, BorderZone, Camera, User } from '../types';
+/**
+ * Shared app data: alerts, incidents, officers and the activity log, all from
+ * the backend and kept live over its WebSocket. Every signed-in user sees the
+ * same incidents and officer positions.
+ */
+import React, { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityLog, Alert, BorderIncident, BorderZone, Camera, GeoLocation, User } from '../types';
 import {
-  addOfficerResponse,
-  clearAllAlerts,
-  createAlert,
-  createIncident,
-  deleteIncident,
-  markAlertRead,
-  onActivityLogs,
-  onAlerts,
-  onCameras,
-  onIncidents,
-  onSectors,
-  onUsers,
-  updateIncident,
-  updateUserLocation,
-} from '../services/firestoreService';
+  CAMERAS,
+  SECTORS,
+  createIncident as apiCreateIncident,
+  deleteIncident as apiDeleteIncident,
+  fetchActivity,
+  fetchIncidents,
+  fetchOfficers,
+  updateIncident as apiUpdateIncident,
+  updateMyLocation,
+} from '../services/operationsService';
 import { playAlertTone } from '../services/simulationService';
 import { useAuth } from './AuthContext';
 import {
   BackendAlertRecord,
   FeedStatus,
+  LiveEvent,
   subscribeBackendAlerts,
   toAlert,
 } from '../services/backendAlerts';
+import { apiFetch } from '../lib/backend';
 
 const READ_KEY = 'bs_server_alerts_read';
 const CLEARED_KEY = 'bs_server_alerts_cleared_before';
@@ -52,6 +54,9 @@ const loadClearedBefore = () => {
   }
 };
 
+const byReportedDesc = (a: BorderIncident, b: BorderIncident) =>
+  new Date(b.reportedAt).getTime() - new Date(a.reportedAt).getTime();
+
 interface AlertContextType {
   alerts: Alert[];
   incidents: BorderIncident[];
@@ -60,97 +65,145 @@ interface AlertContextType {
   officers: User[];
   activityLogs: ActivityLog[];
   unreadCount: number;
+  /** Sign-ups waiting for approval (admin only, else 0). */
+  pendingSignups: number;
   loading: boolean;
   error: string | null;
   soundEnabled: boolean;
   markAsRead: (alertId: string) => void;
   markAllAsRead: () => void;
-  getProximityAlerts: (user: User) => Alert[];
   getIncidentDetails: (incidentId: string) => BorderIncident | undefined;
-  addAlert: (alert: Omit<Alert, 'id' | 'timestamp' | 'read'>) => Promise<void>;
   clearAlerts: () => Promise<void>;
-  updateAlert: (id: string, updates: NonNullable<BorderIncident['updates']>, status: string) => Promise<void>;
   createIncident: (incident: Partial<BorderIncident>) => Promise<BorderIncident>;
   updateIncident: (id: string, updates: Partial<BorderIncident>) => Promise<void>;
-  updateUserLocation: typeof updateUserLocation;
+  updateUserLocation: (user: User, location: GeoLocation) => Promise<void>;
   deleteIncident: (id: string) => Promise<void>;
-  addOfficerResponse: typeof addOfficerResponse;
+  refreshPendingSignups: () => void;
   retry: () => void;
   toggleSound: () => void;
-  /** Connection state of the live backend alert feed. */
+  /** Connection state of the live backend feed. */
   feedStatus: FeedStatus;
 }
 
 const AlertContext = createContext<AlertContextType | undefined>(undefined);
 
 export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [localAlerts, setLocalAlerts] = useState<Alert[]>([]);
+  const { user } = useAuth();
+  const sessionKey = user ? `${user.role}:${user.id}` : 'anon';
+  const isAdmin = user?.role === 'admin';
+
   const [serverRecords, setServerRecords] = useState<BackendAlertRecord[]>([]);
   const [readIds, setReadIds] = useState<Set<string>>(loadReadIds);
   const [clearedBefore, setClearedBefore] = useState<string>(loadClearedBefore);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('connecting');
   const [incidents, setIncidents] = useState<BorderIncident[]>([]);
-  const [sectors, setSectors] = useState<BorderZone[]>([]);
-  const [cameras, setCameras] = useState<Camera[]>([]);
   const [officers, setOfficers] = useState<User[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
+  const [pendingSignups, setPendingSignups] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const lastAlertId = useRef<string | null>(null);
-  // Reconnect the live feed when the signed-in user changes
-  const { user } = useAuth();
-  const sessionKey = user ? `${user.role}:${user.id}` : 'anon';
 
-  const isSurveillanceAlert = (alert: Alert) =>
-    alert.source === 'yolo' ||
-    alert.source === 'camera' ||
-    `${alert.title} ${alert.message}`.toLowerCase().includes('yolo');
+  const refreshPendingSignups = useCallback(() => {
+    if (!isAdmin) {
+      setPendingSignups(0);
+      return;
+    }
+    apiFetch('/admin/users')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => data && setPendingSignups(data.users.filter((u: { status: string }) => u.status === 'pending').length))
+      .catch(() => undefined);
+  }, [isAdmin]);
 
-  useEffect(() => {
-    setLoading(true);
-    setError(null);
-    const handleError = (err: Error) => {
-      setError(err.message);
+  /** Load everything shared (called on connect and on retry). */
+  const loadShared = useCallback(async () => {
+    try {
+      const [inc, offs, logs] = await Promise.all([fetchIncidents(), fetchOfficers(), fetchActivity()]);
+      setIncidents(inc.sort(byReportedDesc));
+      setOfficers(offs);
+      setActivityLogs(logs);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load data');
+    } finally {
       setLoading(false);
-    };
+    }
+    refreshPendingSignups();
+  }, [refreshPendingSignups]);
 
-    const unsubscribers = [
-      onAlerts((items) => {
-        setLocalAlerts(items.filter(isSurveillanceAlert));
-        setLoading(false);
-      }, handleError),
-      onIncidents(setIncidents, handleError),
-      onSectors(setSectors, handleError),
-      onCameras(setCameras, handleError),
-      onUsers(setOfficers, handleError),
-      onActivityLogs(setActivityLogs, handleError),
-    ];
+  const handleEvent = useCallback((event: LiveEvent) => {
+    switch (event.type) {
+      case 'incident': {
+        const incident = event.incident as BorderIncident;
+        setIncidents((prev) => [incident, ...prev.filter((i) => i.id !== incident.id)].sort(byReportedDesc));
+        break;
+      }
+      case 'incident_deleted':
+        setIncidents((prev) => prev.filter((i) => i.id !== event.id));
+        break;
+      case 'officer': {
+        const officer = event.officer as User;
+        setOfficers((prev) => [officer, ...prev.filter((o) => o.id !== officer.id)]);
+        break;
+      }
+      case 'activity':
+        setActivityLogs((prev) => [event.log as ActivityLog, ...prev].slice(0, 100));
+        break;
+      case 'user_pending':
+        refreshPendingSignups();
+        break;
+      default:
+        break;
+    }
+  }, [refreshPendingSignups]);
 
-    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-  }, [reloadToken]);
-
-  // Real alerts stored by the detection backend, streamed live.
-  useEffect(() => subscribeBackendAlerts({
-    onSnapshot: (records) => setServerRecords(records),
-    onAlert: (record) => setServerRecords((prev) =>
-      prev.some((item) => item.id === record.id) ? prev : [record, ...prev].slice(0, 500)),
-    onEmailStatus: (id, sent) => setServerRecords((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, email_sent: sent } : item))),
-    onStatus: setFeedStatus,
-  }), [reloadToken, sessionKey]);
+  // Live feed: alerts + shared data, reconnecting when the user changes
+  useEffect(() => {
+    if (!user) {
+      setIncidents([]);
+      setOfficers([]);
+      setActivityLogs([]);
+      setServerRecords([]);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    return subscribeBackendAlerts({
+      onSnapshot: (records) => setServerRecords(records),
+      onAlert: (record) => setServerRecords((prev) =>
+        prev.some((item) => item.id === record.id) ? prev : [record, ...prev].slice(0, 500)),
+      onEmailStatus: (id, sent) => setServerRecords((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, email_sent: sent } : item))),
+      onStatus: setFeedStatus,
+      onConnected: loadShared,
+      onEvent: handleEvent,
+    });
+  }, [reloadToken, sessionKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const alerts = useMemo(() => {
-    const server = serverRecords
+    const incidentByAlert = new Map(incidents.filter((i) => i.alertId).map((i) => [i.alertId as string, i.id]));
+    return serverRecords
       .filter((record) => !clearedBefore || record.timestamp > clearedBefore)
-      .map((record) => toAlert(record, readIds.has(`srv-${record.id}`)));
-    return [...server, ...localAlerts].sort(
-      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-    );
-  }, [clearedBefore, localAlerts, readIds, serverRecords]);
+      .map((record) => {
+        const alert = toAlert(record, readIds.has(`srv-${record.id}`));
+        return { ...alert, incidentId: incidentByAlert.get(alert.id) };
+      })
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  }, [clearedBefore, incidents, readIds, serverRecords]);
 
-  const markServerRead = (ids: string[]) => {
+  useEffect(() => {
+    const newest = alerts[0];
+    if (!newest || newest.id === lastAlertId.current) return;
+    const first = lastAlertId.current === null;
+    lastAlertId.current = newest.id;
+    if (!first && soundEnabled && !newest.read) playAlertTone();
+  }, [alerts, soundEnabled]);
+
+  const unreadCount = alerts.filter((alert) => !alert.read).length;
+
+  const markRead = (ids: string[]) => {
     setReadIds((prev) => {
       const next = new Set(prev);
       ids.forEach((id) => next.add(id));
@@ -159,31 +212,8 @@ export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     });
   };
 
-  useEffect(() => {
-    const newest = alerts[0];
-    if (!newest || newest.id === lastAlertId.current) return;
-    lastAlertId.current = newest.id;
-    if (soundEnabled && !newest.read) playAlertTone();
-  }, [alerts, soundEnabled]);
-
-  const unreadCount = alerts.filter((alert) => !alert.read).length;
-
-  const markAsRead = (alertId: string) => {
-    if (alertId.startsWith('srv-')) {
-      markServerRead([alertId]);
-      return;
-    }
-    markAlertRead(alertId).catch((err) => setError(err.message));
-  };
-
-  const markAllAsRead = () => {
-    markServerRead(alerts.filter((alert) => alert.id.startsWith('srv-')).map((alert) => alert.id));
-    Promise.all(alerts.filter((alert) => !alert.id.startsWith('srv-')).map((alert) => markAlertRead(alert.id)))
-      .catch((err) => setError(err.message));
-  };
-
   const clearAlerts = async () => {
-    // Server alerts stay in the backend's records; they are only hidden here.
+    // Alerts stay in the backend's records; they are only hidden in this browser.
     const now = new Date().toISOString();
     setClearedBefore(now);
     try {
@@ -191,46 +221,49 @@ export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     } catch {
       /* storage unavailable */
     }
-    await clearAllAlerts();
   };
 
-  // Proximity filtering is not implemented yet: every officer sees every alert.
-  const getProximityAlerts: AlertContextType['getProximityAlerts'] = () => alerts;
-
-  const getIncidentDetails = (incidentId: string) =>
-    incidents.find((incident) => incident.id === incidentId || incident.id === alerts.find((alert) => alert.id === incidentId)?.incidentId);
+  const upsert = (incident: BorderIncident) =>
+    setIncidents((prev) => [incident, ...prev.filter((i) => i.id !== incident.id)].sort(byReportedDesc));
 
   const value = useMemo<AlertContextType>(() => ({
     alerts,
     incidents,
-    sectors,
-    cameras,
+    sectors: SECTORS,
+    cameras: CAMERAS,
     officers,
     activityLogs,
     unreadCount,
+    pendingSignups,
     loading,
     error,
     soundEnabled,
-    markAsRead,
-    markAllAsRead,
-    getProximityAlerts,
-    getIncidentDetails,
-    addAlert: async (alert) => {
-      await createAlert(alert);
-    },
+    markAsRead: (alertId) => markRead([alertId]),
+    markAllAsRead: () => markRead(alerts.map((alert) => alert.id)),
+    getIncidentDetails: (id) =>
+      incidents.find((incident) => incident.id === id || incident.id === alerts.find((alert) => alert.id === id)?.incidentId),
     clearAlerts,
-    updateAlert: async (id, updates, status) => {
-      await updateIncident(id, { updates, status: status as BorderIncident['status'] });
+    createIncident: async (incident) => {
+      const created = await apiCreateIncident(incident);
+      upsert(created);
+      return created;
     },
-    createIncident,
-    updateIncident,
-    updateUserLocation,
-    deleteIncident,
-    addOfficerResponse,
+    updateIncident: async (id, updates) => {
+      upsert(await apiUpdateIncident(id, updates));
+    },
+    updateUserLocation: async (_user, location) => {
+      const officer = await updateMyLocation(location);
+      if (officer) setOfficers((prev) => [officer, ...prev.filter((o) => o.id !== officer.id)]);
+    },
+    deleteIncident: async (id) => {
+      await apiDeleteIncident(id);
+      setIncidents((prev) => prev.filter((i) => i.id !== id));
+    },
+    refreshPendingSignups,
     retry: () => setReloadToken((token) => token + 1),
     toggleSound: () => setSoundEnabled((enabled) => !enabled),
     feedStatus,
-  }), [activityLogs, alerts, cameras, error, feedStatus, incidents, loading, officers, sectors, soundEnabled, unreadCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [activityLogs, alerts, error, feedStatus, incidents, loading, officers, pendingSignups, soundEnabled, unreadCount]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <AlertContext.Provider value={value}>

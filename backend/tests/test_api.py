@@ -48,15 +48,35 @@ def _token() -> str:
 _officer = {}
 
 
+def _admin_headers() -> dict:
+    return {"Authorization": f"Bearer {_token()}"}
+
+
+def _user_id(email: str) -> str:
+    users = client.get("/admin/users", headers=_admin_headers()).json()["users"]
+    return next(u["id"] for u in users if u["email"] == email)
+
+
+def _approve(email: str) -> None:
+    r = client.patch(f"/admin/users/{_user_id(email)}", json={"status": "active"}, headers=_admin_headers())
+    assert r.status_code == 200, r.text
+
+
+def _register_and_login(name: str, email: str, password: str, **extra) -> dict:
+    """Sign up (pending), approve as admin, sign in. Returns auth headers."""
+    r = client.post("/auth/register", json={"name": name, "email": email, "password": password, **extra})
+    assert r.status_code == 200 and r.json()["status"] == "pending", r.text
+    _approve(email)
+    login = client.post("/auth/login", json={"email": email, "password": password})
+    assert login.status_code == 200, login.text
+    return {"Authorization": f"Bearer {login.json()['token']}"}
+
+
 def _user_headers() -> dict:
     """Session for a test officer account (created once)."""
-    if "token" not in _officer:
-        r = client.post("/auth/register", json={
-            "name": "Test Officer", "email": "officer@test.in", "password": "officer-pass",
-        })
-        assert r.status_code == 200, r.text
-        _officer["token"] = r.json()["token"]
-    return {"Authorization": f"Bearer {_officer['token']}"}
+    if "headers" not in _officer:
+        _officer["headers"] = _register_and_login("Test Officer", "officer@test.in", "officer-pass")
+    return _officer["headers"]
 
 
 def test_health():
@@ -158,8 +178,12 @@ def test_register_login_me_logout():
     r = client.post("/auth/register", json={
         "name": "Asha Verma", "email": "Asha@Test.in", "password": "longpassword", "rank": "Captain",
     })
-    assert r.status_code == 200
-    assert r.json()["user"]["email"] == "asha@test.in"
+    assert r.status_code == 200 and r.json()["status"] == "pending" and "token" not in r.json()
+
+    # cannot sign in until approved
+    pending = client.post("/auth/login", json={"email": "asha@test.in", "password": "longpassword"})
+    assert pending.status_code == 403 and "approval" in pending.json()["detail"]
+    _approve("asha@test.in")
 
     dup = client.post("/auth/register", json={"name": "Dup", "email": "asha@test.in", "password": "longpassword"})
     assert dup.status_code == 409
@@ -197,3 +221,115 @@ def test_sessions_survive_restart():
     # A fresh store on the same DB file sees the same session
     store = auth_module.AccountStore(main.cfg.DB_PATH)
     assert store.get_session(h["Authorization"].split()[1]) is not None
+
+
+# ── Tracking ──────────────────────────────────────────────────────────────────
+
+BUS = os.path.join(os.path.dirname(os.path.dirname(cv2.__file__)), "ultralytics", "assets", "bus.jpg")
+
+
+@pytest.mark.skipif(not os.path.exists(BUS), reason="ultralytics sample image missing")
+def test_tracking_counts_each_object_once():
+    h = _user_headers()
+    client.post("/start-detection", headers=h)
+    data = open(BUS, "rb").read()
+    first = client.post("/detect", headers=h, files={"file": ("f.jpg", data, "image/jpeg")}).json()
+    people = first["counts"].get("person", 0)
+    assert people >= 2
+    assert all(p["track_id"] is not None for p in first["predictions"])
+    assert first["alert_sent"]  # new people → alert
+    for _ in range(3):
+        again = client.post("/detect", headers=h, files={"file": ("f.jpg", data, "image/jpeg")}).json()
+    assert again["new_tracks"] == {} and again["alert_sent"] is False
+    stats = client.get("/stats", headers=h).json()
+    assert stats["total_people"] == people  # not people × 4
+    for frame in glob.glob(os.path.join(main.cfg.FRAMES_DIR, "*.jpg")):
+        if frame.endswith(os.path.basename(first["frame_url"] or "none")):
+            os.remove(frame)
+
+
+# ── Incidents (shared) ────────────────────────────────────────────────────────
+
+def test_incident_crud_and_live_broadcast():
+    h = _user_headers()
+    token = h["Authorization"].split()[1]
+    assert client.post("/incidents", headers=h, json={"description": "no title"}).status_code == 400
+    assert client.post("/incidents", headers=h, json={"title": "X", "severity": "extreme"}).status_code == 400
+
+    with client.websocket_connect(f"/ws?token={token}") as ws:
+        r = client.post("/incidents", headers=h, json={
+            "title": "Fence cut", "severity": "high", "location": {"lat": 32.9, "lng": 75.1}, "evil": "ignored",
+        })
+        assert r.status_code == 200
+        incident = r.json()["incident"]
+        assert incident["reportedBy"].startswith("u") and "evil" not in incident
+        event = ws.receive_json()
+        assert event["type"] == "incident" and event["incident"]["id"] == incident["id"]
+
+    # another officer sees it
+    other = _register_and_login("Ravi Kumar", "ravi@test.in", "ravi-password")
+    ids = [i["id"] for i in client.get("/incidents", headers=other).json()["incidents"]]
+    assert incident["id"] in ids
+
+    upd = client.patch(f"/incidents/{incident['id']}", headers=other, json={"status": "resolved"})
+    assert upd.status_code == 200 and upd.json()["incident"]["status"] == "resolved"
+    actions = [a["action"] for a in client.get("/activity", headers=h).json()["activity"]]
+    assert any("resolved" in a for a in actions)
+
+    # officers cannot delete; admin can
+    assert client.delete(f"/incidents/{incident['id']}", headers=h).status_code == 403
+    assert client.delete(f"/incidents/{incident['id']}", headers=_admin_headers()).status_code == 200
+    assert client.patch(f"/incidents/{incident['id']}", headers=h, json={"status": "resolved"}).status_code == 404
+
+
+def test_officer_location_shared():
+    h = _user_headers()
+    assert client.put("/me/location", headers=h, json={"lat": 95, "lng": 0}).status_code == 422
+    r = client.put("/me/location", headers=h, json={"lat": 33.01, "lng": 74.95})
+    assert r.status_code == 200 and r.json()["officer"]["online"] is True
+    officers = client.get("/officers", headers=_admin_headers()).json()["officers"]
+    me = next(o for o in officers if o["email"] == "officer@test.in")
+    assert me["location"] == {"lat": 33.01, "lng": 74.95}
+
+
+# ── Admin user management ─────────────────────────────────────────────────────
+
+def test_admin_user_management():
+    h = _register_and_login("Meera Singh", "meera@test.in", "meera-password")
+    uid = _user_id("meera@test.in")
+    # only the admin can manage users
+    assert client.get("/admin/users", headers=h).status_code == 401
+
+    # disable → existing session stops working, login refused
+    assert client.patch(f"/admin/users/{uid}", headers=_admin_headers(), json={"status": "disabled"}).status_code == 200
+    assert client.get("/auth/me", headers=h).status_code == 401
+    assert client.post("/auth/login", json={"email": "meera@test.in", "password": "meera-password"}).status_code == 403
+
+    # enable + make commander
+    client.patch(f"/admin/users/{uid}", headers=_admin_headers(), json={"status": "active", "role": "commander"})
+    assert client.patch(f"/admin/users/{uid}", headers=_admin_headers(), json={"role": "admin"}).status_code == 422
+
+    # reset password → temporary password works, old one does not
+    temp = client.post(f"/admin/users/{uid}/reset-password", headers=_admin_headers()).json()["temporary_password"]
+    assert client.post("/auth/login", json={"email": "meera@test.in", "password": "meera-password"}).status_code == 401
+    login = client.post("/auth/login", json={"email": "meera@test.in", "password": temp})
+    assert login.status_code == 200 and login.json()["role"] == "commander"
+
+
+def test_change_password():
+    h = _register_and_login("Kabir Das", "kabir@test.in", "kabir-password")
+    bad = client.post("/auth/password", headers=h, json={"current_password": "wrong", "new_password": "new-password-1"})
+    assert bad.status_code == 400
+    ok = client.post("/auth/password", headers=h, json={"current_password": "kabir-password", "new_password": "new-password-1"})
+    assert ok.status_code == 200
+    assert client.get("/auth/me", headers=h).status_code == 200  # this device stays signed in
+    assert client.post("/auth/login", json={"email": "kabir@test.in", "password": "new-password-1"}).status_code == 200
+
+
+def test_update_own_profile():
+    h = _user_headers()
+    assert client.patch("/auth/me", headers=h, json={"lat": 30}).status_code == 400
+    r = client.patch("/auth/me", headers=h, json={"rank": "Major", "unit": " 4 Sikh ", "lat": 32.5, "lng": 75.0})
+    assert r.status_code == 200
+    me = client.get("/auth/me", headers=h).json()["user"]
+    assert me["rank"] == "Major" and me["unit"] == "4 Sikh" and me["location"]["lat"] == 32.5

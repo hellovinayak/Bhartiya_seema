@@ -4,7 +4,6 @@ import { CheckCheck, FilePlus2, MapPin, X } from 'lucide-react';
 import { format } from 'date-fns';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
-import { useAuth } from '../contexts/AuthContext';
 import { useAlerts } from '../contexts/AlertContext';
 import { frameSrc } from '../lib/backend';
 import { Alert, DetectionLabel } from '../types';
@@ -14,7 +13,6 @@ type View = 'unread' | 'all';
 const VEHICLES = ['car', 'truck', 'bus', 'motorcycle', 'bicycle'];
 
 const AlertsPage: React.FC = () => {
-  const { user } = useAuth();
   const { alerts, markAsRead, markAllAsRead, createIncident, unreadCount } = useAlerts();
   const navigate = useNavigate();
 
@@ -58,7 +56,7 @@ const AlertsPage: React.FC = () => {
         aiConfidence: alert.confidence,
         objectType: (cls.charAt(0).toUpperCase() + cls.slice(1)) as DetectionLabel,
         reportedAt: alert.timestamp,
-        reportedBy: user?.name ?? 'officer',
+        alertId: alert.id,
         media: alert.frameUrl ? [{ id: `m_${alert.id}`, type: 'image', url: frameSrc(alert.frameUrl), timestamp: alert.timestamp }] : [],
         updates: [],
       });
