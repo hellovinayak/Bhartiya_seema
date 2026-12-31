@@ -14,6 +14,7 @@ import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAlerts } from '../../contexts/AlertContext';
+import { useMapTiles } from '../../lib/googleTiles';
 
 Icon.Default.mergeOptions({
   iconRetinaUrl: markerIcon2x,
@@ -29,6 +30,7 @@ interface IncidentDetailProps {
 const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }) => {
   const { user } = useAuth();
   const { officers, updateIncident } = useAlerts();
+  const { source: miniMapTiles } = useMapTiles('road');
 
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [playbackTime, setPlaybackTime] = useState<number>(12); // seconds
@@ -423,8 +425,10 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
                     className="h-full w-full"
                   >
                     <TileLayer
-                      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                      key={miniMapTiles.url}
+                      attribution={miniMapTiles.attribution}
+                      url={miniMapTiles.url}
+                      maxZoom={miniMapTiles.maxZoom}
                     />
                     <Circle
                       center={[incident.location.lat, incident.location.lng]}

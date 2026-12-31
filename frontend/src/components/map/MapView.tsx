@@ -11,6 +11,13 @@ import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import { backendWsUrl } from '../../lib/backend';
+import { MapLayer, useMapTiles } from '../../lib/googleTiles';
+
+const MAP_LAYERS: { id: MapLayer; label: string }[] = [
+  { id: 'road', label: 'Road' },
+  { id: 'satellite', label: 'Satellite' },
+  { id: 'terrain', label: 'Terrain' },
+];
 
 Icon.Default.mergeOptions({
   iconRetinaUrl: markerIcon2x,
@@ -185,7 +192,8 @@ const MapView: React.FC<MapViewProps> = ({
   const { incidents, sectors, cameras, officers, updateUserLocation } = useAlerts();
   const { user } = useAuth();
 
-  const [mapSatellite, setMapSatellite] = useState<boolean>(true); // ESRI Satellite as default
+  const [mapLayer, setMapLayer] = useState<MapLayer>('satellite');
+  const { source: tiles } = useMapTiles(mapLayer);
   const [gpsState, setGpsState] = useState<LiveGpsState>({
     status: liveGpsEnabled ? 'locating' : 'idle',
     position: null,
@@ -333,20 +341,24 @@ const MapView: React.FC<MapViewProps> = ({
   return (
     <div className="h-[68vh] min-h-[460px] border rounded-lg overflow-hidden shadow-md bg-slate-900 border-slate-800 relative">
       
-      {/* Visual Mode Overlay Control */}
-      <div className="absolute top-3 right-3 z-[1000] bg-slate-950/80 backdrop-blur border border-slate-800 p-1.5 rounded-lg flex gap-1 shadow-lg">
-        <button
-          onClick={() => setMapSatellite(false)}
-          className={`px-3 py-1 text-[10px] font-bold uppercase tracking-wider rounded transition-all duration-200 ${!mapSatellite ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}
+      {/* Map layer control */}
+      <div className="absolute top-3 right-3 z-[1000] bg-slate-950/80 backdrop-blur border border-slate-800 p-1.5 rounded-lg flex items-center gap-1 shadow-lg">
+        {MAP_LAYERS.map(({ id, label }) => (
+          <button
+            key={id}
+            onClick={() => setMapLayer(id)}
+            aria-pressed={mapLayer === id}
+            className={`px-3 py-1 text-[10px] font-bold uppercase tracking-wider rounded transition-all duration-200 ${mapLayer === id ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}
+          >
+            {label}
+          </button>
+        ))}
+        <span
+          title={tiles.provider === 'google' ? 'Google Maps' : 'Google Maps key missing or invalid — showing Esri maps'}
+          className={`ml-1 px-2 py-0.5 rounded text-[9px] font-mono uppercase ${tiles.provider === 'google' ? 'bg-white text-slate-700' : 'bg-amber-500/20 text-amber-300'}`}
         >
-          Vector Map
-        </button>
-        <button
-          onClick={() => setMapSatellite(true)}
-          className={`px-3 py-1 text-[10px] font-bold uppercase tracking-wider rounded transition-all duration-200 ${mapSatellite ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}
-        >
-          Satellite Feed
-        </button>
+          {tiles.provider === 'google' ? 'Google' : 'Esri'}
+        </span>
       </div>
 
       {/* Live GPS telemetry overlay */}
@@ -395,17 +407,14 @@ const MapView: React.FC<MapViewProps> = ({
         zoom={11} 
         className={`h-full w-full ${darkMode ? 'map-dark' : ''}`}
       >
-        {mapSatellite ? (
-          <TileLayer
-            attribution='Tiles &copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community'
-            url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-          />
-        ) : (
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
-        )}
+        <TileLayer
+          key={tiles.url}
+          attribution={tiles.attribution}
+          url={tiles.url}
+          maxZoom={tiles.maxZoom}
+          maxNativeZoom={tiles.maxZoom}
+        />
+        {tiles.overlayUrl && <TileLayer key={tiles.overlayUrl} url={tiles.overlayUrl} />}
 
         <FlyToLatest incidents={activeIncidents} enabled={followLatest} />
         <WebSocketMapController latestPing={latestPing} />
