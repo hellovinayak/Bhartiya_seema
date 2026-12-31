@@ -1,708 +1,333 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { BorderIncident, User } from '../../types';
+/**
+ * Incident detail: shows only what is actually recorded for the incident
+ * (evidence, details, location, timeline) and the actions officers can take.
+ */
+import React, { useMemo, useState } from 'react';
 import { format } from 'date-fns';
-import { 
-  Clock, CheckCircle2,
-  ShieldAlert, Siren, Printer,
-  Map, Activity, Play, Pause, Eye, EyeOff, Edit3
-} from 'lucide-react';
-import { mockUsers } from '../../data/mockData';
-import { MapContainer, TileLayer, Marker, Circle } from 'react-leaflet';
-import { Icon } from 'leaflet';
-import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
-import markerIcon from 'leaflet/dist/images/marker-icon.png';
-import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+import { Check, Printer, Send, X } from 'lucide-react';
+import { CircleMarker, MapContainer, TileLayer } from 'react-leaflet';
+import { BorderIncident, User } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAlerts } from '../../contexts/AlertContext';
 import { useMapTiles } from '../../lib/googleTiles';
-
-Icon.Default.mergeOptions({
-  iconRetinaUrl: markerIcon2x,
-  iconUrl: markerIcon,
-  shadowUrl: markerShadow,
-});
+import { SeverityBadge, StatusBadge, timeAgo } from '../ui';
 
 interface IncidentDetailProps {
   incident: BorderIncident;
   onAddUpdate: (content: string, status?: BorderIncident['status']) => void;
 }
 
+const STEPS: { status: BorderIncident['status']; label: string }[] = [
+  { status: 'reported', label: 'Reported' },
+  { status: 'under-review', label: 'Under review' },
+  { status: 'officer-assigned', label: 'Assigned' },
+  { status: 'patrol-dispatched', label: 'Patrol out' },
+  { status: 'resolved', label: 'Resolved' },
+];
+const stepIndex = (s: BorderIncident['status']) => {
+  if (s === 'investigating') return 1;
+  const i = STEPS.findIndex((x) => x.status === s);
+  return i < 0 ? 0 : i;
+};
+
+/** Great-circle distance in km */
+const distanceKm = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
+  const R = 6371;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+};
+
+const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div className="flex justify-between gap-4 py-2.5 text-sm">
+    <dt className="text-ink-muted">{label}</dt>
+    <dd className="text-right text-ink">{children}</dd>
+  </div>
+);
+
 const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }) => {
   const { user } = useAuth();
   const { officers, updateIncident } = useAlerts();
-  const { source: miniMapTiles } = useMapTiles('road');
+  const { source: tiles } = useMapTiles('road');
 
-  const [isPlaying, setIsPlaying] = useState<boolean>(true);
-  const [playbackTime, setPlaybackTime] = useState<number>(12); // seconds
-  const [thermalMode, setThermalMode] = useState<boolean>(false);
-  const [selectedOfficerId, setSelectedOfficerId] = useState<string>('');
-  const [customComment, setCustomComment] = useState<string>('');
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  // Animation clock lives in a ref so the draw loop doesn't re-render every frame
-  const playbackRef = useRef<number>(12);
+  const [officerId, setOfficerId] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
 
+  const location = incident.location ?? incident.coordinates;
+  const closed = incident.status === 'resolved' || incident.status === 'false-alarm';
+  const current = stepIndex(incident.status);
+  const image = incident.media?.find((m) => m.type === 'image');
 
-  // 2. Interactive ByteTrack Optical-Thermal Playback Simulation (Canvas)
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  const nameFor = (id: string) => officers.find((o) => o.id === id)?.name ?? (id === user?.id ? user.name : id);
 
-    let animationId: number;
-    let targetX = canvas.width / 2;
-    let targetY = canvas.height / 2;
-    let angle = 0;
-    let frame = 0;
-
-    const draw = () => {
-      // Clear canvas
-      ctx.fillStyle = thermalMode ? '#001a00' : '#0a0a0c'; // Night vision green or Dark military radar black
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // Radar sweep lines
-      ctx.strokeStyle = thermalMode ? 'rgba(0, 230, 118, 0.08)' : 'rgba(100, 116, 139, 0.08)';
-      ctx.lineWidth = 1;
-      for (let i = 0; i < canvas.width; i += 40) {
-        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(canvas.width, i); ctx.stroke();
-      }
-
-      // Static crosshair
-      ctx.strokeStyle = thermalMode ? 'rgba(0, 230, 118, 0.2)' : 'rgba(255, 215, 0, 0.2)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.moveTo(canvas.width / 2, 0); ctx.lineTo(canvas.width / 2, canvas.height); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, canvas.height / 2); ctx.lineTo(canvas.width, canvas.height / 2); ctx.stroke();
-
-      // target pathing movement based on timeline playback
-      if (isPlaying) {
-        playbackRef.current = playbackRef.current >= 30 ? 0 : playbackRef.current + 0.04;
-        // Sync the slider a few times per second, not every frame
-        if (++frame % 10 === 0) setPlaybackTime(playbackRef.current);
-      }
-      const playbackTime = playbackRef.current;
-
-      angle = (playbackTime / 30) * Math.PI * 2;
-      targetX = canvas.width / 2 + Math.sin(angle * 1.5) * 80;
-      targetY = canvas.height / 2 + Math.cos(angle) * 50;
-
-      // Draw historical path dots
-      ctx.fillStyle = thermalMode ? '#00e676' : '#ffd700';
-      for (let i = 0; i < 15; i++) {
-        const historyAngle = ((playbackTime - i * 0.4) / 30) * Math.PI * 2;
-        const hx = canvas.width / 2 + Math.sin(historyAngle * 1.5) * 80;
-        const hy = canvas.height / 2 + Math.cos(historyAngle) * 50;
-        ctx.beginPath();
-        ctx.arc(hx, hy, 1.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Draw green target bounding box (ByteTrack simulation)
-      const boxSize = 65;
-      ctx.strokeStyle = thermalMode ? '#00e676' : '#22c55e';
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(targetX - boxSize / 2, targetY - boxSize / 2, boxSize, boxSize);
-
-      // Target Corner lines
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3;
-      const cLen = 12;
-      // top-left
-      ctx.beginPath(); ctx.moveTo(targetX - boxSize/2 - 2, targetY - boxSize/2 + cLen); ctx.lineTo(targetX - boxSize/2 - 2, targetY - boxSize/2 - 2); ctx.lineTo(targetX - boxSize/2 + cLen, targetY - boxSize/2 - 2); ctx.stroke();
-      // top-right
-      ctx.beginPath(); ctx.moveTo(targetX + boxSize/2 + 2, targetY - boxSize/2 + cLen); ctx.lineTo(targetX + boxSize/2 + 2, targetY - boxSize/2 - 2); ctx.lineTo(targetX + boxSize/2 - cLen, targetY - boxSize/2 - 2); ctx.stroke();
-      // bot-left
-      ctx.beginPath(); ctx.moveTo(targetX - boxSize/2 - 2, targetY + boxSize/2 - cLen); ctx.lineTo(targetX - boxSize/2 - 2, targetY + boxSize/2 + 2); ctx.lineTo(targetX - boxSize/2 + cLen, targetY + boxSize/2 + 2); ctx.stroke();
-      // bot-right
-      ctx.beginPath(); ctx.moveTo(targetX + boxSize/2 + 2, targetY + boxSize/2 - cLen); ctx.lineTo(targetX + boxSize/2 + 2, targetY + boxSize/2 + 2); ctx.lineTo(targetX + boxSize/2 - cLen, targetY + boxSize/2 + 2); ctx.stroke();
-
-      // Bounding box telemetry texts
-      ctx.fillStyle = '#00e676';
-      ctx.font = 'bold 9px monospace';
-      ctx.fillText(`ID: #BS-${incident.id.slice(-4).toUpperCase()}`, targetX - boxSize/2, targetY - boxSize/2 - 24);
-      ctx.fillText(`SIG: ${incident.objectType?.toUpperCase() || 'UNKNOWN'}`, targetX - boxSize/2, targetY - boxSize/2 - 14);
-      ctx.fillText(`CONF: ${incident.aiConfidence || 75}%`, targetX - boxSize/2, targetY - boxSize/2 - 4);
-      
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(`V: 4.2m/s  A: 182°`, targetX - boxSize/2, targetY + boxSize/2 + 10);
-      ctx.fillText(`TRACK: ByteTrack v2.1`, targetX - boxSize/2, targetY + boxSize/2 + 20);
-
-      // Draw thermal gradient filter if active
-      if (thermalMode) {
-        ctx.fillStyle = 'rgba(0, 230, 118, 0.05)';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        
-        // Heat signature inside the target box
-        ctx.fillStyle = 'rgba(255, 87, 34, 0.65)'; // red heat core
-        ctx.beginPath(); ctx.arc(targetX, targetY, 15, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = 'rgba(255, 193, 7, 0.45)'; // yellow aura
-        ctx.beginPath(); ctx.arc(targetX, targetY, 25, 0, Math.PI * 2); ctx.fill();
-      }
-
-      // HUD Overlay texts
-      ctx.fillStyle = thermalMode ? '#00e676' : '#22c55e';
-      ctx.font = 'bold 10px monospace';
-      ctx.fillText(`CAMERA: CAM_${incident.source?.toUpperCase() || 'TOWER_A'}_EOIR`, 15, 20);
-      ctx.fillText(`FPS: 28.4`, 15, 32);
-      ctx.fillText(`HUD MODE: ${thermalMode ? 'INFRARED THERMAL' : 'OPTICAL COLOR'}`, 15, 44);
-
-      ctx.fillStyle = '#ffd700';
-      ctx.fillText(`COORD: ${incident.location?.lat.toFixed(4) || '32.9486'}° N, ${incident.location?.lng.toFixed(4) || '75.1042'}° E`, canvas.width - 210, 20);
-      ctx.fillText(`BREACH PROTOCOL: ACTIVE`, canvas.width - 210, 32);
-      ctx.fillText(`SECTOR: ${incident.zone?.toUpperCase() || 'NORTH ALPHA'}`, canvas.width - 210, 44);
-
-      animationId = requestAnimationFrame(draw);
-    };
-
-    draw();
-    return () => cancelAnimationFrame(animationId);
-  }, [isPlaying, thermalMode, incident]);
-
-  // 3. Zero-Tolerance perimeter assessment (Zone Alpha checks)
-  const isZeroToleranceBreach = useMemo(() => {
-    if (!incident.location) return false;
-    const lat = incident.location.lat;
-    // Zone Alpha restricted range is typically 32.9400 to 32.9550
-    return lat >= 32.9400 && lat <= 32.9550;
-  }, [incident.location]);
-
-  // 4. GPS Patrol Dispatcher & Distances calculation
-  const nearbyOfficers = useMemo(() => {
-    if (!incident.location) return [];
-
+  const nearby = useMemo(() => {
     return officers
       .filter((o: User) => o.role === 'officer' && o.location)
-      .map((o: User) => {
-        // Calculate Euclidean distance approximation in km
-        const dLat = o.location.lat - incident.location!.lat;
-        const dLng = o.location.lng - incident.location!.lng;
-        const distance = Math.sqrt(dLat * dLat + dLng * dLng) * 111.32; // ~111.32 km per degree
-        
-        // Patrol speed approx 15 km/h for rugged terrain, ETA in minutes
-        const etaMin = (distance / 15) * 60;
-        
-        return {
-          ...o,
-          distance: Number(distance.toFixed(2)),
-          eta: Math.round(etaMin),
-          status: o.online ? 'STANDBY' : 'OFF_DUTY'
-        };
-      })
-      .sort((a, b) => a.distance - b.distance);
-  }, [officers, incident.location]);
+      .map((o) => ({ ...o, km: location ? distanceKm(location, o.location) : null }))
+      .sort((a, b) => (a.km ?? Infinity) - (b.km ?? Infinity));
+  }, [officers, location]);
 
-  const handleManualDispatch = async () => {
-    if (!selectedOfficerId) return;
-    const officer = mockUsers.find(o => o.id === selectedOfficerId);
-    
-    // Custom operational logs dispatch content
-    const details = nearbyOfficers.find(o => o.id === selectedOfficerId);
-    const content = `Patrol team dispatched! Assigned Officer: ${officer?.name || selectedOfficerId} (${officer?.rank || 'Subedar'}). Tactical unit is en-route to coordinates (${incident.location?.lat.toFixed(4)}, ${incident.location?.lng.toFixed(4)}). Estimated Response Time: ${details?.eta || 5} minutes (Distance: ${details?.distance || 1.2} km).`;
-
-    // Dispatch update
-    await updateIncident(incident.id, {
-      assignedTo: selectedOfficerId,
-      assignedOfficer: officer?.name || selectedOfficerId,
-      status: 'patrol-dispatched',
-      updates: [
-        ...incident.updates,
-        {
-          id: `dispatch_${Date.now()}`,
-          content,
-          timestamp: new Date().toISOString(),
-          updatedBy: user?.id || 'command',
-          status: 'patrol-dispatched'
-        }
-      ]
-    });
-    
-    setSelectedOfficerId('');
+  const pushUpdate = async (patch: Partial<BorderIncident>, content: string, status?: BorderIncident['status']) => {
+    setBusy(true);
+    try {
+      await updateIncident(incident.id, {
+        ...patch,
+        ...(status ? { status } : {}),
+        updates: [
+          ...incident.updates,
+          { id: `up_${Date.now()}`, content, timestamp: new Date().toISOString(), updatedBy: user?.id || 'officer', status },
+        ],
+      });
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleCommentSubmit = (e: React.FormEvent) => {
+  const dispatch = async () => {
+    const officer = nearby.find((o) => o.id === officerId);
+    if (!officer) return;
+    await pushUpdate(
+      { assignedTo: officer.id, assignedOfficer: officer.name },
+      `Patrol dispatched: ${officer.rank} ${officer.name}${officer.km != null ? `, ${officer.km.toFixed(1)} km away` : ''}.`,
+      'patrol-dispatched',
+    );
+    setOfficerId('');
+  };
+
+  const submitNote = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customComment.trim()) return;
-    onAddUpdate(customComment.trim());
-    setCustomComment('');
+    if (!note.trim()) return;
+    onAddUpdate(note.trim());
+    setNote('');
   };
 
-  // Official military brief printer utility
-  const triggerPrintBrief = () => {
-    window.print();
-  };
+  const timeline = [
+    ...[...incident.updates]
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .map((u) => ({ ...u, first: false })),
+    {
+      id: 'created',
+      content: 'Incident reported.',
+      timestamp: incident.reportedAt,
+      updatedBy: incident.reportedBy,
+      status: 'reported' as BorderIncident['status'],
+      first: true,
+    },
+  ];
 
   return (
     <div className="space-y-6">
-      
-      {/* 1. Sleek operational progress status bar */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 print:hidden">
-        <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Operational Command Workflow</h4>
-        <div className="flex flex-col sm:flex-row justify-between items-center gap-2">
-          
-          {[
-            { id: 'reported', label: 'NEW / REPORTED' },
-            { id: 'under-review', label: 'UNDER REVIEW' },
-            { id: 'officer-assigned', label: 'OFFICER ASSIGNED' },
-            { id: 'patrol-dispatched', label: 'PATROL DISPATCHED' },
-            { id: 'resolved', label: 'RESOLVED / SECURED' }
-          ].map((step, idx) => {
-            const activeIdx = ['reported', 'under-review', 'officer-assigned', 'patrol-dispatched', 'resolved'].indexOf(incident.status);
-            const isCompleted = idx < activeIdx;
-            const isActive = step.id === incident.status;
-            
-            return (
-              <React.Fragment key={step.id}>
-                {idx > 0 && (
-                  <div className={`hidden sm:block h-0.5 w-8 ${isCompleted ? 'bg-army-green-700' : 'bg-gray-250'}`} />
-                )}
-                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-[10px] font-mono font-bold tracking-wider ${
-                  isActive ? 'bg-army-gold/20 border-army-gold text-army-green-900 shadow-[0_0_10px_rgba(218,165,32,0.3)] animate-pulse' :
-                  isCompleted ? 'bg-army-green-800 border-army-green-900 text-white' :
-                  'bg-gray-50 border-gray-250 text-gray-400'
-                }`}>
-                  <span className={`h-2 w-2 rounded-full ${
-                    isActive ? 'bg-army-gold' :
-                    isCompleted ? 'bg-white' :
-                    'bg-gray-300'
-                  }`} />
-                  {step.label}
-                </div>
-              </React.Fragment>
-            );
-          })}
-
+      {/* Title */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold">{incident.title}</h1>
+            <SeverityBadge severity={incident.severity} />
+            <StatusBadge status={incident.status} />
+          </div>
+          <p className="mt-1 text-sm text-ink-muted">
+            Reported {timeAgo(incident.reportedAt)} by {nameFor(incident.reportedBy)}
+            {incident.zone && <> · {incident.zone}</>}
+            <span className="text-ink-faint"> · #{incident.id.slice(-6)}</span>
+          </p>
         </div>
+        <button onClick={() => window.print()} className="btn btn-secondary print:hidden">
+          <Printer className="h-4 w-4" /> Print
+        </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Left Column: Playback & Map controls (2/3 width) */}
-        <div className="lg:col-span-2 space-y-6">
-          
-          {/* 2. Interactive ByteTrack Optical-Thermal Playback player */}
-          <div className="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200">
-            
-            <div className="p-4 border-b bg-gray-50 flex items-center justify-between">
-              <h3 className="font-headline font-bold text-sm uppercase tracking-wider text-army-green-800 flex items-center gap-2">
-                <Activity className="h-4 w-4 text-army-gold animate-pulse" />
-                Live Optical-Radar Tracker (DeepSORT/ByteTrack)
-              </h3>
-              <div className="flex items-center gap-2">
-                <button 
-                  onClick={() => setThermalMode(!thermalMode)}
-                  className={`btn text-[10px] py-1 px-2.5 flex items-center font-bold tracking-wider uppercase ${
-                    thermalMode ? 'bg-army-gold text-army-green-950 shadow-md' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                  }`}
-                >
-                  {thermalMode ? <Eye className="h-3 w-3 mr-1" /> : <EyeOff className="h-3 w-3 mr-1" />}
-                  {thermalMode ? 'Optical NV' : 'Thermal NV'}
-                </button>
-                <button onClick={triggerPrintBrief} className="btn bg-army-green-700 hover:bg-army-green-800 text-white text-[10px] py-1 px-2.5 flex items-center font-bold uppercase tracking-wider">
-                  <Printer className="h-3 w-3 mr-1" />Print report
-                </button>
-              </div>
-            </div>
-
-            {/* Simulated HUD Optical view screen */}
-            <div className="relative bg-black aspect-video flex items-center justify-center overflow-hidden border-b">
-              
-              <canvas 
-                ref={canvasRef} 
-                width={800} 
-                height={450} 
-                className="w-full h-full object-contain pointer-events-none" 
-              />
-              
-              {/* Alert telemetry overlays for restricted perimeter */}
-              {isZeroToleranceBreach && (
-                <div className="absolute top-16 left-4 right-4 bg-red-950/75 border border-red-700 p-2.5 rounded flex items-center gap-2.5 animate-pulse z-10 text-xs font-mono text-red-200">
-                  <ShieldAlert className="h-5 w-5 text-red-500 animate-ping flex-shrink-0" />
-                  <div>
-                    <span className="font-black text-red-400">PERIMETER ALERT: </span>
-                    Object identified inside Zone Alpha restricted zero line perimeter fence. Immediate dispatch required.
-                  </div>
-                </div>
-              )}
-
-            </div>
-
-            {/* Playback controller timeline */}
-            <div className="p-4 bg-gray-50 flex items-center justify-between gap-4 font-mono text-[10px]">
-              <button 
-                onClick={() => setIsPlaying(!isPlaying)}
-                className="btn bg-army-green-800 hover:bg-army-green-950 text-white p-2 rounded-full flex-shrink-0 shadow-sm"
+      {/* Progress */}
+      {incident.status === 'false-alarm' ? (
+        <div className="alert alert-warning mb-0 text-sm">Closed as a false alarm.</div>
+      ) : (
+        <ol className="panel grid grid-cols-5 overflow-hidden text-xs">
+          {STEPS.map((step, i) => (
+            <li
+              key={step.status}
+              className={`relative flex items-center gap-2 px-3 py-3 ${i > 0 ? 'border-l border-line' : ''} ${i <= current ? 'text-ink' : 'text-ink-faint'}`}
+            >
+              <span
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] ${
+                  i < current ? 'border-army-green-700 bg-army-green-700 text-white'
+                    : i === current ? 'border-army-green-700 text-army-green-800'
+                      : 'border-line-strong'
+                }`}
               >
-                {isPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
-              </button>
-              
-              <div className="flex-grow flex items-center gap-3">
-                <span>0.00s</span>
-                <input 
-                  type="range" 
-                  min="0" 
-                  max="30" 
-                  step="0.1"
-                  value={playbackTime}
-                  onChange={(e) => {
-                    playbackRef.current = Number(e.target.value);
-                    setPlaybackTime(playbackRef.current);
-                    setIsPlaying(false);
-                  }}
-                  className="w-full accent-army-green-700 cursor-pointer h-1 roundedbg-gray-300"
-                />
-                <span>30.0s</span>
-              </div>
+                {i < current ? <Check className="h-3 w-3" /> : i + 1}
+              </span>
+              <span className={`hidden truncate sm:inline ${i === current ? 'font-medium' : ''}`}>{step.label}</span>
+              {i === current && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-army-green-700" />}
+            </li>
+          ))}
+        </ol>
+      )}
 
-              <div className="text-right font-black text-army-green-800 bg-army-khaki-100 px-2 py-0.5 rounded flex-shrink-0">
-                FRAME: {Math.round(playbackTime * 28.4)} / 852
-              </div>
-            </div>
-
-          </div>
-
-          {/* 3. Restricted Zone & Assessment Panel */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* AI Threat Assessment Profiler */}
-            <div className="bg-white rounded-lg shadow-md p-5 border border-gray-200 space-y-4">
-              <h3 className="font-headline font-bold text-xs uppercase tracking-wider text-army-green-800 border-b pb-2 flex items-center gap-1.5">
-                <ShieldAlert className="h-4 w-4 text-army-gold" />
-                AI Threat Assessment &amp; Profiler
-              </h3>
-              
-              <div className="space-y-3 font-mono text-[10px]">
-                
-                <div className="flex justify-between items-center border-b pb-1.5">
-                  <span className="text-gray-400 uppercase">Intrusion Probability</span>
-                  <span className="text-army-red-700 font-bold">
-                    {incident.severity === 'critical' ? '98.5%' : incident.severity === 'high' ? '92.4%' : '76.8%'}
-                  </span>
-                </div>
-
-                <div className="flex justify-between items-center border-b pb-1.5">
-                  <span className="text-gray-400 uppercase">Suspicious Pattern</span>
-                  <span className="text-army-green-800 font-bold uppercase">
-                    {incident.objectType === 'Person' ? 'Low-Profile Crouching Path' :
-                     incident.objectType === 'Vehicle' ? 'High-Velocity Unregistered Patrol' :
-                     incident.objectType === 'Drone' ? 'Low-Altitude Flight Hover' : 'Erratic Movement Signature'}
-                  </span>
-                </div>
-
-                <div className="flex justify-between items-center border-b pb-1.5">
-                  <span className="text-gray-400 uppercase">Crossing Prediction</span>
-                  <span className="text-blue-700 font-bold">
-                    {isZeroToleranceBreach ? 'BREACH ACTIVE' : 'Calculated intercept in 120s based on vector'}
-                  </span>
-                </div>
-
-                <div className="flex justify-between items-center border-b pb-1.5">
-                  <span className="text-gray-400 uppercase">Telemetry linking</span>
-                  <span className="text-gray-600 font-bold">
-                    Camera Tower-Alpha EO/IR &bull; Ridge-Beta Radar
-                  </span>
-                </div>
-
-                {isZeroToleranceBreach && (
-                  <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-800 rounded leading-relaxed text-[9px]">
-                    🚨 <strong>COMMAND TELEMETRY WARNING:</strong> Bounding coordinates overlap with Zone Alpha (Zero Line Perimeter). Sector threat classified as <strong>CRITICAL INTENSITY BREACH</strong>.
-                  </div>
-                )}
-
-              </div>
-            </div>
-
-            {/* Tactical Mapping Coordinates */}
-            <div className="bg-white rounded-lg shadow-md p-5 border border-gray-200 space-y-4">
-              <h3 className="font-headline font-bold text-xs uppercase tracking-wider text-army-green-800 border-b pb-2 flex items-center gap-1.5">
-                <Map className="h-4 w-4 text-army-gold" />
-                GPS Tactical Sector Map
-              </h3>
-              {incident.location ? (
-                <div className="h-44 rounded overflow-hidden border">
-                  <MapContainer
-                    center={[incident.location.lat, incident.location.lng]}
-                    zoom={13}
-                    className="h-full w-full"
-                  >
-                    <TileLayer
-                      key={miniMapTiles.url}
-                      attribution={miniMapTiles.attribution}
-                      url={miniMapTiles.url}
-                      maxZoom={miniMapTiles.maxZoom}
-                    />
-                    <Circle
-                      center={[incident.location.lat, incident.location.lng]}
-                      radius={600}
-                      pathOptions={{
-                        color: '#dc2626',
-                        fillColor: '#dc2626',
-                        fillOpacity: 0.16,
-                        weight: 2
-                      }}
-                    />
-                    <Marker position={[incident.location.lat, incident.location.lng]} />
-                  </MapContainer>
-                </div>
-              ) : (
-                <p className="text-xs font-mono text-gray-400 italic">GPS coordinate tracking secure signal offline.</p>
-              )}
-            </div>
-
-          </div>
-
-          {/* Chronological Incident Timeline logs */}
-          <div className="bg-white rounded-lg shadow-md p-6 border border-gray-200 space-y-4">
-            <h3 className="font-headline font-bold text-xs uppercase tracking-wider text-army-green-800 border-b pb-2 flex items-center gap-1.5">
-              <Clock className="h-4 w-4 text-army-gold" />
-              Chronological Incident Response Timeline
-            </h3>
-
-            <div className="border-l-2 border-army-green-150 pl-5 space-y-5 font-mono text-[10px]">
-              
-              {/* 1st event: yolo camera trigger */}
-              <div className="relative">
-                <div className="absolute -left-7 mt-0.5 h-3.5 w-3.5 rounded-full bg-army-green-700 border-2 border-white" />
-                <div className="mb-0.5 flex justify-between items-center">
-                  <span className="font-black text-army-green-800">1. AI CAMERA TRIGGER SPOOTTED</span>
-                  <span className="text-gray-400 text-[9px]">{format(new Date(incident.reportedAt), 'PPp')}</span>
-                </div>
-                <p className="text-gray-600">YOLOv8 Object Detection System confirmed target classification: <strong>{incident.objectType || 'Suspicious Target'}</strong> (Confidence: {incident.aiConfidence || 75}%) inside sector grid.</p>
-              </div>
-
-              {/* 2nd event: email notification */}
-              <div className="relative">
-                <div className="absolute -left-7 mt-0.5 h-3.5 w-3.5 rounded-full bg-blue-700 border-2 border-white" />
-                <div className="mb-0.5 flex justify-between items-center">
-                  <span className="font-black text-blue-800">2. SECURE EMAIL ALERT DISPATCHED</span>
-                  <span className="text-gray-400 text-[9px]">{format(new Date(incident.reportedAt), 'PPp')}</span>
-                </div>
-                <p className="text-gray-600">Automated secure SMTP payload dispatched to <strong>the command admin email</strong> with camera coordinate frames attached.</p>
-              </div>
-
-              {/* 3rd event: updates or commander logs */}
-              {incident.updates.map((update, idx) => (
-                <div key={update.id} className="relative">
-                  <div className={`absolute -left-7 mt-0.5 h-3.5 w-3.5 rounded-full border-2 border-white ${
-                    update.status === 'resolved' ? 'bg-emerald-600' :
-                    update.status === 'patrol-dispatched' ? 'bg-rose-600' :
-                    'bg-amber-600'
-                  }`} />
-                  <div className="mb-0.5 flex justify-between items-center">
-                    <span className={`font-black uppercase ${
-                      update.status === 'resolved' ? 'text-emerald-700' :
-                      update.status === 'patrol-dispatched' ? 'text-rose-700' :
-                      'text-amber-700'
-                    }`}>
-                      {idx + 3}. {update.status ? update.status.replace('-', ' ') : 'OPERATIONAL LOG BRIEF'}
-                    </span>
-                    <span className="text-gray-400 text-[9px]">{format(new Date(update.timestamp), 'PPp')}</span>
-                  </div>
-                  <p className="text-gray-600">{update.content}</p>
-                </div>
-              ))}
-
-            </div>
-          </div>
-
-        </div>
-
-        {/* Right Column: Dispatch Panel & Command actions (1/3 width) */}
-        <div className="space-y-6 print:hidden">
-          
-          {/* 4. GPS Patrol Dispatcher & Available Officers list */}
-          <div className="bg-white rounded-lg shadow-md p-5 border border-gray-200 space-y-4">
-            <h3 className="font-headline font-bold text-xs uppercase tracking-wider text-army-green-800 border-b pb-2 flex items-center gap-1.5">
-              <Siren className="h-4 w-4 text-army-gold" />
-              Perimeter Patrol Dispatcher
-            </h3>
-            
-            {nearbyOfficers.length > 0 ? (
-              <div className="space-y-3">
-                <label className="text-[10px] font-bold text-gray-500 uppercase">Select Available Officer Unit</label>
-                
-                <div className="space-y-2 max-h-56 overflow-y-auto custom-scrollbar">
-                  {nearbyOfficers.map((off) => (
-                    <div 
-                      key={off.id}
-                      onClick={() => setSelectedOfficerId(off.id)}
-                      className={`p-2.5 border rounded-lg cursor-pointer transition font-mono text-[10px] flex justify-between items-start ${
-                        selectedOfficerId === off.id ? 'border-army-gold bg-army-gold/10' : 'border-gray-200 hover:bg-gray-50'
-                      }`}
-                    >
-                      <div>
-                        <div className="font-bold text-army-green-900 uppercase">{off.name}</div>
-                        <div className="text-gray-400 text-[9px]">{off.rank} &bull; {off.unit}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-black text-blue-700">{off.distance} KM</div>
-                        <div className="font-bold text-amber-700 uppercase">ETA: {off.eta} MINS</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <select 
-                  value={selectedOfficerId}
-                  onChange={(e) => setSelectedOfficerId(e.target.value)}
-                  className="w-full text-xs font-semibold bg-gray-50 border border-gray-300 rounded p-2 focus:ring-1 focus:ring-army-gold focus:border-army-gold text-army-green-900"
-                >
-                  <option value="">Choose officer unit...</option>
-                  {nearbyOfficers.map((off) => (
-                    <option key={off.id} value={off.id}>
-                      {off.name} ({off.rank}) - {off.distance} km away (ETA: {off.eta}m)
-                    </option>
-                  ))}
-                </select>
-
-                <button 
-                  onClick={handleManualDispatch}
-                  disabled={!selectedOfficerId}
-                  className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 px-4 rounded-lg flex items-center justify-center transition disabled:opacity-50 disabled:cursor-not-allowed uppercase tracking-wider text-xs shadow-[0_0_15px_rgba(225,29,72,0.3)] border border-rose-400/20"
-                >
-                  <Siren className="h-4 w-4 mr-2 animate-bounce" />
-                  Dispatch Patrol Unit
-                </button>
-
-              </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          {/* Evidence */}
+          <section className="panel overflow-hidden">
+            <div className="panel-header"><h2 className="panel-title">Evidence</h2></div>
+            {image ? (
+              <figure>
+                <img src={image.url} alt={image.caption ?? 'Captured frame'} className="max-h-[460px] w-full bg-black object-contain" />
+                <figcaption className="px-4 py-2 text-xs text-ink-muted">
+                  {image.caption ?? 'Captured frame'} · {format(new Date(image.timestamp), 'dd MMM yyyy, HH:mm:ss')}
+                </figcaption>
+              </figure>
             ) : (
-              <p className="text-xs font-mono text-gray-400 italic">No standby field patrols identified inside telemetry bounds.</p>
+              <p className="px-4 py-10 text-center text-sm text-ink-faint">
+                No image attached. Incidents opened from an alert include the captured camera frame.
+              </p>
             )}
-          </div>
+          </section>
 
-          {/* 5. Manual command workflow override actions */}
-          <div className="bg-white rounded-lg shadow-md p-5 border border-gray-200 space-y-4">
-            <h3 className="font-headline font-bold text-xs uppercase tracking-wider text-army-green-800 border-b pb-2 flex items-center gap-1.5">
-              <CheckCircle2 className="h-4 w-4 text-army-gold" />
-              Operational Commander Action Panel
-            </h3>
-            
-            <div className="flex flex-col gap-2.5">
-              
-              <button 
-                onClick={() => onAddUpdate("Operator flagged coordinate frames as UNDER ACTIVE REVIEW.", "under-review")}
-                className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-2 px-3 rounded text-[10px] uppercase font-mono tracking-wider transition shadow-sm"
-              >
-                1. Flag Under Review
-              </button>
+          {/* Description */}
+          <section className="panel">
+            <div className="panel-header"><h2 className="panel-title">Description</h2></div>
+            <p className="whitespace-pre-line px-4 py-4 text-sm leading-relaxed text-ink">{incident.description || '—'}</p>
+          </section>
 
-              <button 
-                onClick={() => onAddUpdate("RESOLVED: Patrol units securing the coordinates confirmed sector is clear. No hostile presence remaining.", "resolved")}
-                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 px-3 rounded text-[10px] uppercase font-mono tracking-wider transition shadow-sm"
-              >
-                2. Declare Sector Secured
-              </button>
-
-              <button 
-                onClick={() => onAddUpdate("FALSE ALARM: Sensors confirmed wildlife signatures near fence perimeter. Closed.", "false-alarm")}
-                className="w-full bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-3 rounded text-[10px] uppercase font-mono tracking-wider transition shadow-sm"
-              >
-                3. Dismiss False Alarm
-              </button>
-
+          {/* Timeline */}
+          <section className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">Timeline</h2>
+              <span className="text-xs text-ink-faint">{timeline.length} {timeline.length === 1 ? 'entry' : 'entries'}</span>
             </div>
-          </div>
-
-          {/* 6. Form action for adding manual updates/logs */}
-          <div className="bg-white rounded-lg shadow-md p-5 border border-gray-200 space-y-4">
-            <h3 className="font-headline font-bold text-xs uppercase tracking-wider text-army-green-800 border-b pb-2 flex items-center gap-1.5">
-              <Edit3 className="h-4 w-4 text-army-gold" />
-              Operational Commentary Brief
-            </h3>
-            
-            <form onSubmit={handleCommentSubmit} className="space-y-3 font-sans text-xs">
-              <textarea 
-                value={customComment}
-                onChange={(e) => setCustomComment(e.target.value)}
-                placeholder="Type tactical log comment here..."
-                rows={3}
-                className="w-full p-2 border border-gray-300 rounded bg-gray-50 focus:ring-1 focus:ring-army-gold focus:border-army-gold focus:outline-none"
+            <ol className="px-4 py-4">
+              {timeline.map((u, i) => (
+                <li key={u.id} className="relative flex gap-3 pb-5 last:pb-0">
+                  {i < timeline.length - 1 && <span className="absolute bottom-0 left-[5px] top-4 w-px bg-line" />}
+                  <span className={`relative mt-1.5 h-[11px] w-[11px] shrink-0 rounded-full border-2 bg-white ${i === 0 ? 'border-army-green-700' : 'border-line-strong'}`} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm text-ink">{u.content}</p>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-faint">
+                      {nameFor(u.updatedBy)} · {format(new Date(u.timestamp), 'dd MMM, HH:mm')}
+                      {u.status && !u.first && <StatusBadge status={u.status} />}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <form onSubmit={submitNote} className="flex gap-2 border-t border-line p-3 print:hidden">
+              <input
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Add a note to the timeline…"
+                className="form-input h-9"
+                aria-label="Note"
               />
-              <button 
-                type="submit"
-                disabled={!customComment.trim()}
-                className="w-full bg-army-green-800 hover:bg-army-green-950 text-white font-bold py-2 rounded shadow transition disabled:opacity-50"
-              >
-                Submit Comment
+              <button type="submit" className="btn btn-secondary" disabled={!note.trim()}>
+                <Send className="h-4 w-4" /> Add
               </button>
             </form>
-          </div>
-
+          </section>
         </div>
 
-      </div>
-
-      {/* 7. Official Printable Brief layout (Hidden in screen view, visible in printing) */}
-      <div className="hidden print:block bg-white p-8 font-mono text-xs border border-black space-y-6">
-        
-        {/* Printable header */}
-        <div className="text-center border-b-2 border-black pb-4">
-          <h2 className="text-lg font-black uppercase">BHARTIYA SEEMA AI SURVEILLANCE SYSTEM</h2>
-          <h3 className="text-sm font-bold uppercase mt-1">OFFICIAL BREACH INTEL REPORT &bull; FOR COMMAND USE ONLY</h3>
-          <p className="text-[10px] mt-1">REPORT GENERATED: {new Date().toLocaleString()} IST &bull; SECURITY DIVISION 4</p>
-        </div>
-
-        {/* Printable fields grid */}
-        <div className="grid grid-cols-2 gap-4 border-b pb-4">
-          <div>
-            <div><strong>INCIDENT CODE:</strong> #BS-{incident.id.toUpperCase()}</div>
-            <div><strong>TARGET SIGNATURE:</strong> {incident.objectType || incident.type || 'Unknown'}</div>
-            <div><strong>AI CONFIDENCE:</strong> {incident.aiConfidence || 75}%</div>
-            <div><strong>SECTOR ZONE:</strong> {incident.zone || 'Northern Sector Alpha'}</div>
-          </div>
-          <div>
-            <div><strong>COORDINATES:</strong> {incident.location?.lat.toFixed(6)}° N, {incident.location?.lng.toFixed(6)}° E</div>
-            <div><strong>REPORTED TIME:</strong> {format(new Date(incident.reportedAt), 'PPp')}</div>
-            <div><strong>SEVERITY LEVEL:</strong> {incident.severity.toUpperCase()} ({incident.severityScore || 50}/100)</div>
-            <div><strong>CURRENT STATUS:</strong> {incident.status.toUpperCase()}</div>
-          </div>
-        </div>
-
-        {/* Description brief */}
-        <div>
-          <h4 className="font-bold underline uppercase mb-1">I. Incident Brief &amp; Description</h4>
-          <p className="text-gray-800">{incident.description}</p>
-        </div>
-
-        {/* Officer info */}
-        <div>
-          <h4 className="font-bold underline uppercase mb-1">II. Command Assignments</h4>
-          <div><strong>REPORTED BY SENSOR SOURCE:</strong> {incident.reportedBy === 'yolo-engine' ? 'YOLOv8 AI Engine' : 'Field Operations Simulation'}</div>
-          <div><strong>ASSIGNED FIELD OFFICER:</strong> {incident.assignedOfficer || 'UNASSIGNED'}</div>
-        </div>
-
-        {/* Chronology log updates */}
-        <div>
-          <h4 className="font-bold underline uppercase mb-2">III. Chronological Operational Log Timeline</h4>
-          <div className="space-y-2 border-l border-black pl-4">
-            <div>
-              <strong>[{format(new Date(incident.reportedAt), 'HH:mm:ss')}] &bull; AI SENSOR ACTIVE</strong>
-              <div>Target identified by camera telemetry stream. Confidence score flagged at {incident.aiConfidence || 75}%.</div>
-            </div>
-            <div>
-              <strong>[{format(new Date(incident.reportedAt), 'HH:mm:ss')}] &bull; SMTP ALERT</strong>
-              <div>Breach notification dispatched automatically to the command admin email with target vector captures.</div>
-            </div>
-            {incident.updates.map(up => (
-              <div key={up.id}>
-                <strong>[{format(new Date(up.timestamp), 'HH:mm:ss')}] &bull; {up.status ? up.status.toUpperCase() : 'FIELD LOG'}</strong>
-                <div>{up.content}</div>
+        <aside className="space-y-6">
+          {/* Actions */}
+          {closed ? (
+            <section className="panel p-4 text-sm print:hidden">
+              <p className="text-ink-muted">This incident is closed.</p>
+              <button
+                className="btn btn-secondary mt-3 w-full"
+                disabled={busy}
+                onClick={() => pushUpdate({}, `Reopened by ${user?.name ?? 'officer'}.`, 'under-review')}
+              >
+                Reopen
+              </button>
+            </section>
+          ) : (
+            <section className="panel print:hidden">
+              <div className="panel-header"><h2 className="panel-title">Respond</h2></div>
+              <div className="space-y-4 p-4">
+                <div>
+                  <label htmlFor="dispatch-officer" className="form-label">Dispatch patrol</label>
+                  <select id="dispatch-officer" value={officerId} onChange={(e) => setOfficerId(e.target.value)} className="form-input">
+                    <option value="">Choose an officer…</option>
+                    {nearby.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name} · {o.rank}{o.km != null ? ` · ${o.km.toFixed(1)} km` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button onClick={dispatch} disabled={!officerId || busy} className="btn btn-primary mt-2 w-full">
+                    Dispatch
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2 border-t border-line pt-4">
+                  {incident.status !== 'under-review' && incident.status !== 'investigating' && (
+                    <button
+                      className="btn btn-secondary col-span-2"
+                      disabled={busy}
+                      onClick={() => pushUpdate({}, `Marked under review by ${user?.name ?? 'officer'}.`, 'under-review')}
+                    >
+                      Mark under review
+                    </button>
+                  )}
+                  <button
+                    className="btn btn-secondary"
+                    disabled={busy}
+                    onClick={() => pushUpdate({}, `Resolved by ${user?.name ?? 'officer'}.`, 'resolved')}
+                  >
+                    <Check className="h-4 w-4" /> Resolve
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    disabled={busy}
+                    onClick={() => pushUpdate({}, `Closed as false alarm by ${user?.name ?? 'officer'}.`, 'false-alarm')}
+                  >
+                    <X className="h-4 w-4" /> False alarm
+                  </button>
+                </div>
               </div>
-            ))}
-          </div>
-        </div>
+            </section>
+          )}
 
-        {/* Signature stamp */}
-        <div className="pt-8 flex justify-between items-end">
-          <div className="border-t border-black w-48 text-center pt-1.5">
-            Command Center Dispatcher
-          </div>
-          <div className="border-t border-black w-48 text-center pt-1.5">
-            Commanding Officer Signature
-          </div>
-        </div>
+          {/* Details */}
+          <section className="panel">
+            <div className="panel-header"><h2 className="panel-title">Details</h2></div>
+            <dl className="divide-y divide-line px-4">
+              <Field label="Object"><span className="capitalize">{incident.objectType ?? incident.type ?? '—'}</span></Field>
+              <Field label="AI confidence">{incident.aiConfidence != null ? `${Math.round(incident.aiConfidence)}%` : '—'}</Field>
+              <Field label="Source">
+                <span className="capitalize">{incident.source === 'yolo' ? 'AI camera' : incident.source ?? '—'}</span>
+              </Field>
+              <Field label="Assigned to">{incident.assignedOfficer ?? 'Unassigned'}</Field>
+              <Field label="Reported">{format(new Date(incident.reportedAt), 'dd MMM yyyy, HH:mm')}</Field>
+            </dl>
+          </section>
 
+          {/* Location */}
+          <section className="panel overflow-hidden">
+            <div className="panel-header">
+              <h2 className="panel-title">Location</h2>
+              {location && (
+                <a
+                  className="panel-link num"
+                  href={`https://www.google.com/maps?q=${location.lat},${location.lng}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {location.lat.toFixed(4)}, {location.lng.toFixed(4)}
+                </a>
+              )}
+            </div>
+            {location ? (
+              <div className="isolate h-56">
+                <MapContainer center={[location.lat, location.lng]} zoom={13} scrollWheelZoom={false} className="h-full w-full">
+                  <TileLayer url={tiles.url} attribution={tiles.attribution} />
+                  <CircleMarker center={[location.lat, location.lng]} radius={8} pathOptions={{ color: '#fff', weight: 2, fillColor: '#b42318', fillOpacity: 1 }} />
+                </MapContainer>
+              </div>
+            ) : (
+              <p className="px-4 py-6 text-sm text-ink-faint">No coordinates recorded.</p>
+            )}
+          </section>
+        </aside>
       </div>
-
     </div>
   );
 };

@@ -24,7 +24,7 @@ const ProfileForm: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [formData, setFormData] = useState({
     name: user.name,
     email: user.email,
-    phone: '555-123-4567', // Mock data
+    phone: '',
     unit: user.unit,
     rank: user.rank,
     location: {
@@ -78,15 +78,15 @@ const ProfileForm: React.FC<{ user: UserProfile }> = ({ user }) => {
     <div className="min-h-screen flex flex-col">
       <Header />
       
-      <main className="flex-grow bg-army-khaki-50 py-6">
-        <div className="container mx-auto px-4">
-          <h1 className="text-2xl font-headline font-bold text-army-green-800 mb-6">My Profile</h1>
+      <main className="flex-grow px-4 lg:px-6 py-6">
+        <div className="mx-auto max-w-[1400px]">
+          <h1 className="text-2xl font-semibold text-ink mb-6">My Profile</h1>
           
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2">
-              <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow-md overflow-hidden">
+              <form onSubmit={handleSubmit} className="bg-white rounded-lg border border-line overflow-hidden">
                 <div className="border-b px-6 py-3">
-                  <h2 className="text-lg font-headline font-semibold">Profile Information</h2>
+                  <h2 className="text-lg font-semibold">Profile Information</h2>
                 </div>
                 
                 <div className="p-6 space-y-6">
@@ -239,9 +239,9 @@ const ProfileForm: React.FC<{ user: UserProfile }> = ({ user }) => {
             </div>
             
             <div>
-              <div className="bg-white rounded-lg shadow-md overflow-hidden">
+              <div className="bg-white rounded-lg border border-line overflow-hidden">
                 <div className="border-b px-6 py-3">
-                  <h2 className="text-lg font-headline font-semibold">Profile Picture</h2>
+                  <h2 className="text-lg font-semibold">Photo</h2>
                 </div>
                 <div className="p-6 flex flex-col items-center">
                   <div className="relative mb-4">
@@ -255,41 +255,28 @@ const ProfileForm: React.FC<{ user: UserProfile }> = ({ user }) => {
                     </button>
                   </div>
                   <h3 className="text-lg font-semibold">{user.name}</h3>
-                  <p className="text-gray-600 mb-4">{user.rank}, {user.unit}</p>
+                  <p className="text-ink-muted mb-4">{user.rank}, {user.unit}</p>
                   
-                  <div className="w-full border-t pt-4 mt-2">
-                    <h3 className="text-sm font-semibold mb-3">Account Security</h3>
-                    <button className="w-full btn btn-secondary mb-2">
-                      Change Password
-                    </button>
-                    <button className="w-full btn btn-secondary">
-                      Enable Two-Factor Auth
-                    </button>
-                  </div>
                 </div>
               </div>
               
-              <div className="bg-white rounded-lg shadow-md overflow-hidden mt-6">
+              <div className="bg-white rounded-lg border border-line overflow-hidden mt-6">
                 <div className="border-b px-6 py-3">
-                  <h2 className="text-lg font-headline font-semibold">Account Status</h2>
+                  <h2 className="text-lg font-semibold">Account</h2>
                 </div>
                 <div className="p-6">
                   <ul className="space-y-3 text-sm">
                     <li className="flex justify-between">
-                      <span className="text-gray-600">Account Type:</span>
-                      <span className="font-medium">Military Personnel</span>
+                      <span className="text-ink-muted">Email:</span>
+                      <span className="font-medium">{user.email}</span>
                     </li>
                     <li className="flex justify-between">
-                      <span className="text-gray-600">Access Level:</span>
+                      <span className="text-ink-muted">Role:</span>
                       <span className="font-medium capitalize">{user.role}</span>
                     </li>
                     <li className="flex justify-between">
-                      <span className="text-gray-600">Status:</span>
+                      <span className="text-ink-muted">Status:</span>
                       <span className="font-medium text-green-600">Active</span>
-                    </li>
-                    <li className="flex justify-between">
-                      <span className="text-gray-600">Last Login:</span>
-                      <span className="font-medium">Today, 08:45 AM</span>
                     </li>
                   </ul>
                 </div>

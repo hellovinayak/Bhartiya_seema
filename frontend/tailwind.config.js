@@ -19,7 +19,7 @@ export default {
             950: '#1e2812',
           },
           khaki: {
-            50: '#f9f8f0',
+            50: '#f4f4f0', // app background (neutral, warm)
             100: '#f4f1dd',
             200: '#e7dfbd',
             300: '#d8ca97',
@@ -52,10 +52,15 @@ export default {
         'india-green-dark': '#0D6606',
         'army-gold': '#C5A028',
         'army-olive': '#4A5D23',
+        /* Neutral UI tokens */
+        ink: { DEFAULT: '#1b1f17', muted: '#5a6052', faint: '#8b9084' },
+        line: { DEFAULT: '#e2e2db', strong: '#cfcfc6' },
+        sev: { critical: '#b42318', high: '#c4320a', medium: '#b54708', low: '#4d672a' },
       },
       fontFamily: {
-        sans: ['"Nunito Sans"', 'sans-serif'],
-        headline: ['"Rajdhani"', 'sans-serif'],
+        sans: ['"IBM Plex Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+        headline: ['"IBM Plex Sans"', 'system-ui', 'sans-serif'],
+        mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       backgroundImage: {
         'hero-pattern': "url('https://images.unsplash.com/photo-1589320010412-63b0d0157533?auto=format&fit=crop&w=1470&q=80')",

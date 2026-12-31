@@ -33,6 +33,8 @@ interface MapViewProps {
   liveGpsEnabled?: boolean;
   followGps?: boolean;
   onGpsUpdate?: (gps: LiveGpsState) => void;
+  /** Tailwind height classes for the map container */
+  heightClass?: string;
 }
 
 export interface LiveGpsPosition {
@@ -182,6 +184,7 @@ const GpsMapController: React.FC<{ gps: LiveGpsPosition | null; enabled: boolean
 const MapView: React.FC<MapViewProps> = ({ 
   darkMode = false, 
   heatmapMode = false, 
+  heightClass = 'h-[68vh] min-h-[460px]',
   showPatrols = true, 
   followLatest = false,
   liveGpsEnabled = false,
@@ -339,7 +342,7 @@ const MapView: React.FC<MapViewProps> = ({
   }, [gpsState.status]);
 
   return (
-    <div className="h-[68vh] min-h-[460px] border rounded-lg overflow-hidden shadow-md bg-slate-900 border-slate-800 relative isolate">
+    <div className={`${heightClass} border rounded-lg overflow-hidden bg-slate-900 border-line relative isolate`}>
       
       {/* Map layer control */}
       <div className="absolute top-3 right-3 z-[1000] bg-slate-950/80 backdrop-blur border border-slate-800 p-1.5 rounded-lg flex items-center gap-1 shadow-lg">
@@ -348,7 +351,7 @@ const MapView: React.FC<MapViewProps> = ({
             key={id}
             onClick={() => setMapLayer(id)}
             aria-pressed={mapLayer === id}
-            className={`px-3 py-1 text-[10px] font-bold uppercase tracking-wider rounded transition-all duration-200 ${mapLayer === id ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}
+            className={`px-3 py-1 text-[10px] font-bold  rounded transition-all duration-200 ${mapLayer === id ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}
           >
             {label}
           </button>
@@ -370,7 +373,7 @@ const MapView: React.FC<MapViewProps> = ({
               gpsState.status === 'locating' ? 'bg-amber-400 animate-pulse' :
               gpsState.status === 'idle' ? 'bg-slate-500' : 'bg-rose-500'
             }`} />
-            <span className="text-[10px] font-black uppercase tracking-widest text-slate-200">{gpsStatusLabel}</span>
+            <span className="text-[10px] font-black text-slate-200">{gpsStatusLabel}</span>
           </div>
           {gpsState.position && (
             <span className="text-[10px] font-mono text-slate-300">
@@ -512,7 +515,7 @@ const MapView: React.FC<MapViewProps> = ({
                   </dl>
                   <button
                     onClick={() => navigate(`/incidents/${incident.id}`)}
-                    className="mt-2.5 w-full text-[9px] font-bold uppercase tracking-wider bg-slate-900 hover:bg-slate-800 text-white py-1.5 px-3 rounded shadow transition-colors duration-200"
+                    className="mt-2.5 w-full text-[9px] font-bold bg-slate-900 hover:bg-slate-800 text-white py-1.5 px-3 rounded shadow transition-colors duration-200"
                   >
                     Manage Threat Console
                   </button>

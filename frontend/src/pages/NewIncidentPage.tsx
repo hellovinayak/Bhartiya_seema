@@ -70,8 +70,8 @@ const NewIncidentPage: React.FC = () => {
     <div className="min-h-screen flex flex-col">
       <Header />
       
-      <main className="flex-grow bg-army-khaki-50 py-6">
-        <div className="container mx-auto px-4">
+      <main className="flex-grow px-4 lg:px-6 py-6">
+        <div className="mx-auto max-w-[1400px]">
           <div className="flex items-center mb-6">
             <button
               className="flex items-center text-army-green-700 hover:text-army-green-900 mr-4"
@@ -80,7 +80,7 @@ const NewIncidentPage: React.FC = () => {
               <ChevronLeft className="h-5 w-5" />
               <span>Back to Incidents</span>
             </button>
-            <h1 className="text-2xl font-headline font-bold text-army-green-800">Report New Incident</h1>
+            <h1 className="text-2xl font-semibold text-ink">Report New Incident</h1>
           </div>
           
           <NewIncidentForm 

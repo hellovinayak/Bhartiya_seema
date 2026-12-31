@@ -59,7 +59,7 @@ const IncidentCard: React.FC<IncidentCardProps> = ({ incident }) => {
   const latestUpdate = hasUpdates ? incident.updates[incident.updates.length - 1] : null;
 
   return (
-    <div className="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 hover:shadow-lg transition-shadow duration-200">
+    <div className="bg-white rounded-lg border border-line overflow-hidden border border-line transition-shadow duration-200">
       <div className={`p-1 text-center text-xs font-semibold text-white ${
         incident.severity === 'critical' ? 'bg-army-red-600' :
         incident.severity === 'high' ? 'bg-orange-500' :

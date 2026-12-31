@@ -70,7 +70,7 @@ const SingleToast: React.FC<{ alert: AlertToastData; onDismiss: (id: string) => 
       <div className="flex items-center justify-between px-4 py-2 bg-black/30">
         <div className="flex items-center gap-2">
           <ShieldAlert className="h-4 w-4 text-red-400 animate-pulse" />
-          <span className="text-[10px] font-black text-red-400 uppercase tracking-widest">
+          <span className="text-[10px] font-black text-red-400">
             Border Alert
           </span>
         </div>

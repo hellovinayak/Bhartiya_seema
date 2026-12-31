@@ -24,12 +24,12 @@ const MapPage: React.FC = () => {
     <div className="min-h-screen flex flex-col">
       <Header />
 
-      <main className="flex-grow bg-army-khaki-50 py-6">
+      <main className="flex-grow px-4 lg:px-6 py-6">
         <div className={`mx-auto px-4 ${fullscreen ? 'max-w-none' : 'container'}`}>
           <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6">
             <div>
-              <h1 className="text-2xl font-headline font-bold text-army-green-800">Border Intelligence Map</h1>
-              <p className="text-sm text-gray-600">Realtime Firestore incidents, sectors, surveillance towers, patrol routes, and officer locations.</p>
+              <h1 className="text-2xl font-semibold text-ink">Map</h1>
+              <p className="text-sm text-gray-600">Incidents, sectors, cameras, patrol routes and officer positions.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <button className={`btn ${heatmapMode ? 'btn-primary' : 'btn-secondary'} flex items-center`} onClick={() => setHeatmapMode((enabled) => !enabled)}>
@@ -78,29 +78,29 @@ const MapPage: React.FC = () => {
 
             {!fullscreen && (
               <div>
-                <div className="bg-white rounded-lg shadow-md overflow-hidden sticky top-20">
+                <div className="bg-white rounded-lg border border-line overflow-hidden sticky top-20">
                   <div className="border-b px-4 py-3">
-                    <h2 className="text-lg font-headline font-semibold">Operational Layers</h2>
+                    <h2 className="text-lg font-headline font-semibold">Layers</h2>
                   </div>
                   <div className="p-4 space-y-4">
                     <div className="grid grid-cols-3 gap-2 text-center">
                       <div className="bg-army-khaki-50 rounded p-2">
-                        <p className="text-2xl font-headline font-black text-army-green-800">{incidents.length}</p>
+                        <p className="text-2xl font-semibold text-ink">{incidents.length}</p>
                         <p className="text-[10px] uppercase text-gray-500">Incidents</p>
                       </div>
                       <div className="bg-army-khaki-50 rounded p-2">
-                        <p className="text-2xl font-headline font-black text-army-green-800">{sectors.length}</p>
+                        <p className="text-2xl font-semibold text-ink">{sectors.length}</p>
                         <p className="text-[10px] uppercase text-gray-500">Sectors</p>
                       </div>
                       <div className="bg-army-khaki-50 rounded p-2">
-                        <p className="text-2xl font-headline font-black text-army-green-800">{cameras.length}</p>
+                        <p className="text-2xl font-semibold text-ink">{cameras.length}</p>
                         <p className="text-[10px] uppercase text-gray-500">Cameras</p>
                       </div>
                     </div>
 
                     <div className="rounded-lg border border-blue-100 bg-blue-50 p-3">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-black uppercase tracking-widest text-blue-900">Live GPS Feed</p>
+                        <p className="text-xs font-black text-blue-900">Live GPS Feed</p>
                         <span className={`h-2.5 w-2.5 rounded-full ${
                           gpsTelemetry.status === 'active' ? 'bg-blue-500 shadow-[0_0_10px_#3b82f6]' :
                           gpsTelemetry.status === 'locating' ? 'bg-amber-500 animate-pulse' :

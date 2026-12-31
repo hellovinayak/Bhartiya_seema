@@ -56,7 +56,7 @@ const NewIncidentForm: React.FC<NewIncidentFormProps> = ({ onSubmit, initialLoca
   };
 
   return (
-    <div className="bg-white rounded-lg shadow-md overflow-hidden">
+    <div className="bg-white rounded-lg border border-line overflow-hidden">
       <div className="bg-army-green-700 p-3">
         <h2 className="text-white text-lg font-bold flex items-center">
           <AlertTriangle className="h-5 w-5 mr-2" />

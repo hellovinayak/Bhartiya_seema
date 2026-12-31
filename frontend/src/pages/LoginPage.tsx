@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Link, Navigate, useLocation } from 'react-router-dom';
-import { Shield, Mail, Lock, User, UserPlus, AlertCircle, MapPin, ShieldCheck } from 'lucide-react';
+import { Navigate, useLocation } from 'react-router-dom';
+import { AlertCircle, MapPin } from 'lucide-react';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
 import { useAuth } from '../contexts/AuthContext';
@@ -70,67 +70,48 @@ const AuthPage: React.FC = () => {
   return (
     <div className="min-h-screen flex flex-col">
       <Header />
-      <main
-        className="flex-grow bg-cover bg-center relative flex items-center justify-center py-10 px-4"
-        style={{ backgroundImage: "url('/custom-army.jpg')" }}
-      >
-        <div className="absolute inset-0 bg-army-green-900 bg-opacity-70" />
-
-        {/* Animated Card */}
+      <main className="flex-grow grid lg:grid-cols-2">
+        {/* Photo side */}
         <div
-          className="relative z-10 w-full max-w-md"
-          style={{
-            animation: animating
-              ? 'formExit 0.3s ease forwards'
-              : 'formEnter 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) forwards',
-          }}
+          className="relative hidden bg-cover bg-center lg:block"
+          style={{ backgroundImage: "url('/custom-army.jpg')" }}
+          aria-hidden="true"
         >
-          <style>{`
-            @keyframes formEnter {
-              0% { opacity: 0; transform: scale(0.85) translateY(20px); }
-              100% { opacity: 1; transform: scale(1) translateY(0); }
-            }
-            @keyframes formExit {
-              0% { opacity: 1; transform: scale(1) translateY(0); }
-              100% { opacity: 0; transform: scale(0.85) translateY(-20px); }
-            }
-          `}</style>
+          <div className="absolute inset-0 bg-gradient-to-t from-army-green-950/90 via-army-green-950/40 to-army-green-950/20" />
+          <div className="absolute bottom-0 left-0 right-0 p-10 text-white">
+            <p className="text-sm text-white/70" lang="hi">भारतीय सीमा</p>
+            <p className="mt-1 max-w-md text-2xl font-semibold leading-snug">
+              Camera detections, alerts and incident response for border posts.
+            </p>
+          </div>
+        </div>
 
-          <div className="bg-white rounded-2xl shadow-2xl overflow-hidden border border-army-khaki-200">
-            {/* Top tricolour stripe */}
-            <div className="h-1.5 bg-gradient-to-r from-saffron via-white to-green-600" />
+        {/* Form side */}
+        <div className="flex items-center justify-center px-4 py-12">
+          <div className="w-full max-w-sm">
+            <h1 className="text-2xl font-semibold">{isLogin ? 'Sign in' : 'Create an officer account'}</h1>
+            <p className="mt-1 text-sm text-ink-muted">
+              {isLogin ? 'Use your email, or the admin username.' : 'Your account is stored on this unit’s server.'}
+            </p>
 
-            {/* Header */}
-            <div className="bg-army-green-800 p-6 flex flex-col items-center">
-              <div className="flex items-center justify-center h-14 w-14 rounded-full bg-army-green-900 border-2 border-army-gold/60 mb-3">
-                <Shield className="h-7 w-7 text-army-gold" />
-              </div>
-              <h2 className="text-white text-xl font-bold font-headline tracking-tight">BHARTIYA SEEMA</h2>
-              <p className="text-army-khaki-200 text-xs mt-1 uppercase tracking-wider">
-                {isLogin ? 'Secure Authentication' : 'Officer Registration Portal'}
-              </p>
-
-              {/* Toggle tabs */}
-              <div className="flex mt-5 bg-army-green-900 rounded-full p-1 w-full max-w-xs">
+            <div className="mt-6 flex gap-5 border-b border-line" role="tablist">
+              {[['Sign in', true], ['Sign up', false]].map(([label, mode]) => (
                 <button
-                  onClick={() => !isLogin && switchMode()}
-                  className={`flex-1 py-2 rounded-full text-sm font-bold transition-all duration-300 ${isLogin ? 'bg-army-gold text-army-green-900 shadow' : 'text-army-khaki-300 hover:text-white'}`}
+                  key={label as string}
+                  role="tab"
+                  aria-selected={isLogin === mode}
+                  onClick={() => isLogin !== mode && switchMode()}
+                  className={`relative -mb-px h-10 text-sm ${isLogin === mode ? 'font-medium text-ink' : 'text-ink-muted hover:text-ink'}`}
                 >
-                  Login
+                  {label}
+                  {isLogin === mode && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-army-green-800" />}
                 </button>
-                <button
-                  onClick={() => isLogin && switchMode()}
-                  className={`flex-1 py-2 rounded-full text-sm font-bold transition-all duration-300 ${!isLogin ? 'bg-army-gold text-army-green-900 shadow' : 'text-army-khaki-300 hover:text-white'}`}
-                >
-                  Sign Up
-                </button>
-              </div>
+              ))}
             </div>
 
-            {/* Form body */}
-            <div className="p-6">
+            <div className="pt-6" style={{ opacity: animating ? 0 : 1, transition: 'opacity 150ms' }}>
               {error && (
-                <div className="flex items-start bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded mb-4 text-sm">
+                <div className="flex items-start bg-red-50 border border-red-200 text-red-800 p-3 rounded-md mb-4 text-sm">
                   <AlertCircle className="h-4 w-4 mr-2 flex-shrink-0 mt-0.5" />
                   <span>{error}</span>
                 </div>
@@ -140,11 +121,11 @@ const AuthPage: React.FC = () => {
                 /* ── LOGIN FORM ── */
                 <form onSubmit={handleLogin} className="space-y-4">
                   <div>
-                    <label htmlFor="login-id" className="form-label flex items-center"><Mail className="h-4 w-4 mr-1" /> Email or admin username</label>
+                    <label htmlFor="login-id" className="form-label">Email or admin username</label>
                     <input id="login-id" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} className="form-input" placeholder="you@unit.in" value={loginEmail} onChange={e => setLoginEmail(e.target.value)} required />
                   </div>
                   <div>
-                    <label className="form-label flex items-center"><Lock className="h-4 w-4 mr-1" /> Password</label>
+                    <label className="form-label">Password</label>
                     <div className="relative">
                       <input type={showLoginPassword ? 'text' : 'password'} autoComplete="current-password" aria-label="Password" className="form-input pr-10" placeholder="••••••••" value={loginPassword} onChange={e => setLoginPassword(e.target.value)} required />
                       <button type="button" className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-500" onClick={() => setShowLoginPassword(p => !p)}>
@@ -152,24 +133,22 @@ const AuthPage: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                  <p className="text-xs text-right text-gray-500">Forgot password? Contact your unit admin.</p>
-                  <button type="submit" className="btn w-full bg-saffron hover:bg-orange-600 text-white font-semibold rounded-lg disabled:opacity-60" disabled={submitting}>
-                    {submitting ? 'Signing in…' : 'Login'}
+                                    <button type="submit" className="btn btn-primary h-10 w-full" disabled={submitting}>
+                    {submitting ? 'Signing in…' : 'Sign in'}
                   </button>
-                  <p className="text-xs text-center text-gray-500">You stay signed in on this device until you log out.</p>
-                </form>
+                                  </form>
               ) : (
                 /* ── SIGNUP FORM ── */
                 <form onSubmit={handleSignup} className="space-y-4">
                   <div>
-                    <label className="form-label flex items-center"><User className="h-4 w-4 mr-1" /> Full Name</label>
+                    <label className="form-label">Full Name</label>
                     <input type="text" name="name" className="form-input" placeholder="Maj. Vikram Singh" value={signupData.name} onChange={handleSignupChange} />
-                    {signupErrors.name && <p className="text-red-500 text-xs mt-1">{signupErrors.name}</p>}
+                    {signupErrors.name && <p className="text-sev-critical text-xs mt-1">{signupErrors.name}</p>}
                   </div>
                   <div>
-                    <label className="form-label flex items-center"><Mail className="h-4 w-4 mr-1" /> Email</label>
+                    <label className="form-label">Email</label>
                     <input type="email" name="email" className="form-input" placeholder="your.email@example.com" value={signupData.email} onChange={handleSignupChange} />
-                    {signupErrors.email && <p className="text-red-500 text-xs mt-1">{signupErrors.email}</p>}
+                    {signupErrors.email && <p className="text-sev-critical text-xs mt-1">{signupErrors.email}</p>}
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
@@ -178,52 +157,34 @@ const AuthPage: React.FC = () => {
                         <option value="">Select Rank</option>
                         {['Lieutenant','Captain','Major','Lieutenant Colonel','Colonel','Brigadier','Major General','Lieutenant General'].map(r => <option key={r} value={r}>{r}</option>)}
                       </select>
-                      {signupErrors.rank && <p className="text-red-500 text-xs mt-1">{signupErrors.rank}</p>}
+                      {signupErrors.rank && <p className="text-sev-critical text-xs mt-1">{signupErrors.rank}</p>}
                     </div>
                     <div>
                       <label className="form-label">Unit</label>
                       <input type="text" name="unit" className="form-input" placeholder="7th Infantry" value={signupData.unit} onChange={handleSignupChange} />
-                      {signupErrors.unit && <p className="text-red-500 text-xs mt-1">{signupErrors.unit}</p>}
+                      {signupErrors.unit && <p className="text-sev-critical text-xs mt-1">{signupErrors.unit}</p>}
                     </div>
                   </div>
                   <div>
-                    <label className="form-label flex items-center"><Lock className="h-4 w-4 mr-1" /> Password</label>
+                    <label className="form-label">Password</label>
                     <input type="password" name="password" autoComplete="new-password" className="form-input" placeholder="••••••••" value={signupData.password} onChange={handleSignupChange} />
-                    {signupErrors.password && <p className="text-red-500 text-xs mt-1">{signupErrors.password}</p>}
+                    {signupErrors.password && <p className="text-sev-critical text-xs mt-1">{signupErrors.password}</p>}
                   </div>
                   <div>
-                    <label className="form-label flex items-center"><Lock className="h-4 w-4 mr-1" /> Confirm Password</label>
+                    <label className="form-label">Confirm Password</label>
                     <input type="password" name="confirmPassword" autoComplete="new-password" className="form-input" placeholder="••••••••" value={signupData.confirmPassword} onChange={handleSignupChange} />
-                    {signupErrors.confirmPassword && <p className="text-red-500 text-xs mt-1">{signupErrors.confirmPassword}</p>}
+                    {signupErrors.confirmPassword && <p className="text-sev-critical text-xs mt-1">{signupErrors.confirmPassword}</p>}
                   </div>
                   <p className="text-xs text-gray-500 flex items-center"><MapPin className="h-3 w-3 mr-1" /> Your current location will be used as your initial position.</p>
-                  <button type="submit" className="btn w-full flex items-center justify-center bg-saffron hover:bg-orange-600 text-white font-semibold rounded-lg disabled:opacity-60" disabled={submitting}>
-                    {submitting ? 'Creating Account…' : <><UserPlus className="h-4 w-4 mr-1" /> Sign Up</>}
+                  <button type="submit" className="btn btn-primary h-10 w-full" disabled={submitting}>
+                    {submitting ? 'Creating account…' : 'Create account'}
                   </button>
                 </form>
               )}
 
-              {/* Footer switch link */}
-              <p className="text-sm text-center text-gray-600 mt-4">
-                {isLogin ? "Don't have an account? " : "Already have an account? "}
-                <button onClick={switchMode} className="text-army-green-600 hover:text-army-green-500 font-medium underline">
-                  {isLogin ? 'Sign up' : 'Login'}
-                </button>
+              <p className="mt-6 text-xs text-ink-faint">
+                {isLogin ? 'You stay signed in on this device until you log out. Forgot your password? Ask your unit admin.' : 'Passwords must be at least 8 characters.'}
               </p>
-
-              {/* Admin Login divider */}
-              <div className="flex items-center my-3">
-                <div className="flex-grow border-t border-gray-200" />
-                <span className="mx-3 text-xs text-gray-400 uppercase tracking-widest">or</span>
-                <div className="flex-grow border-t border-gray-200" />
-              </div>
-              <Link
-                to="/admin/login"
-                className="flex items-center justify-center gap-2 w-full py-2 rounded-lg border-2 border-army-gold/60 text-army-gold text-sm font-bold hover:bg-army-gold/10 transition-all duration-200"
-              >
-                <ShieldCheck className="h-4 w-4" />
-                Admin Login
-              </Link>
             </div>
           </div>
         </div>

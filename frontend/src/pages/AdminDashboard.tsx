@@ -1,30 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import {
-  Activity,
-  AlertOctagon,
-  BarChart3,
-  CheckCircle2,
-  Clock,
-  Download,
-  FileText,
-  LogOut,
-  MailCheck,
-  MailX,
-  MapPin,
-  MessageSquare,
-  Radio,
-  ShieldCheck,
-  Trash2,
-  Truck,
-  Users,
-} from 'lucide-react';
+import { Download, MailCheck, Trash2, X } from 'lucide-react';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
 import { useAlerts } from '../contexts/AlertContext';
 import type { IncidentUpdate } from '../types';
 import { frameSrc as toFrameSrc } from '../lib/backend';
-import { useAuth } from '../contexts/AuthContext';
+import { EmptyState, PageHeader, Panel, SeverityBadge, StatusBadge, timeAgo } from '../components/ui';
 
 type AdminReport = {
   id: string;
@@ -51,91 +32,6 @@ const STREAM_FILTERS: { id: StreamFilter; label: string; match: (r: AdminReport)
   { id: 'manual', label: 'Manual', match: (r) => r.source === 'manual' },
 ];
 
-const SEVERITY_STYLES: Record<string, { tile: string; badge: string; bar: string }> = {
-  critical: { tile: 'bg-red-600 text-white', badge: 'bg-red-50 text-red-700 border-red-200', bar: 'bg-red-500' },
-  high: { tile: 'bg-orange-500 text-white', badge: 'bg-orange-50 text-orange-700 border-orange-200', bar: 'bg-orange-500' },
-  medium: { tile: 'bg-amber-400 text-army-green-950', badge: 'bg-amber-50 text-amber-700 border-amber-200', bar: 'bg-amber-400' },
-  low: { tile: 'bg-army-green-600 text-white', badge: 'bg-green-50 text-green-700 border-green-200', bar: 'bg-army-green-600' },
-};
-
-const ClassIcon: React.FC<{ cls: string; className?: string }> = ({ cls, className }) => {
-  if (cls === 'person') return <Users className={className} />;
-  if (VEHICLE_CLASSES.includes(cls)) return <Truck className={className} />;
-  return <AlertOctagon className={className} />;
-};
-
-const DispatchRow: React.FC<{ report: AdminReport; onOpenFrame: (url: string) => void }> = ({ report, onOpenFrame }) => {
-  const style = SEVERITY_STYLES[report.severity] || SEVERITY_STYLES.high;
-  const frameSrc = report.frameUrl ? toFrameSrc(report.frameUrl) : null;
-  const confidence = report.confidence != null ? Math.round(report.confidence) : null;
-
-  return (
-    <li className="group grid grid-cols-[auto,1fr] sm:grid-cols-[auto,1fr,auto] items-center gap-4 rounded-xl border border-gray-200 bg-white p-3 pr-4 transition hover:border-army-green-300 hover:shadow-md">
-      <div className={`relative flex h-14 w-14 flex-col items-center justify-center rounded-lg ${style.tile}`}>
-        <ClassIcon cls={report.cls} className="h-6 w-6" />
-        <span className="absolute -top-2 -right-2 min-w-[1.5rem] rounded-full bg-army-green-950 px-1.5 py-0.5 text-center text-[11px] font-black text-army-gold tabular-nums ring-2 ring-white">
-          {report.count}
-        </span>
-      </div>
-
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="font-headline text-base font-black uppercase tracking-wide text-army-green-900">
-            {report.cls}
-          </p>
-          <span className={`rounded border px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest ${style.badge}`}>
-            {report.severity}
-          </span>
-          <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-slate-600">
-            {report.source === 'manual' ? 'Manual report' : 'YOLO'}
-          </span>
-        </div>
-
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600">
-          <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-            <Clock className="h-3.5 w-3.5 text-army-gold" />
-            {formatTimestamp(report.timestamp)}
-          </span>
-          <span className="inline-flex min-w-0 items-center gap-1">
-            <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-army-gold" />
-            <span className="truncate">{report.location}</span>
-          </span>
-          {report.emailSent !== undefined && (
-            <span className={`inline-flex items-center gap-1 ${report.emailSent ? 'text-green-700' : 'text-gray-400'}`}>
-              {report.emailSent ? <MailCheck className="h-3.5 w-3.5" /> : <MailX className="h-3.5 w-3.5" />}
-              {report.emailSent ? 'Email sent' : 'No email'}
-            </span>
-          )}
-        </div>
-
-        {confidence != null && (
-          <div className="mt-2 flex items-center gap-2">
-            <div className="h-1.5 w-full max-w-[220px] overflow-hidden rounded-full bg-gray-100">
-              <div className={`h-full rounded-full ${style.bar}`} style={{ width: `${Math.min(100, confidence)}%` }} />
-            </div>
-            <span className="text-[10px] font-mono font-bold text-gray-500 tabular-nums">{confidence}% conf.</span>
-          </div>
-        )}
-      </div>
-
-      {frameSrc ? (
-        <button
-          type="button"
-          onClick={() => onOpenFrame(frameSrc)}
-          className="col-span-2 sm:col-span-1 overflow-hidden rounded-lg border border-gray-200 bg-slate-900 sm:h-16 sm:w-24 focus:outline-none focus:ring-2 focus:ring-army-gold"
-          title="Open captured frame"
-        >
-          <img src={frameSrc} alt={`Captured frame: ${report.cls}`} loading="lazy" className="h-28 w-full object-cover sm:h-full transition group-hover:scale-105" />
-        </button>
-      ) : (
-        <div className="hidden sm:flex h-16 w-24 items-center justify-center rounded-lg border border-dashed border-gray-200 text-[9px] font-mono uppercase text-gray-400">
-          No frame
-        </div>
-      )}
-    </li>
-  );
-};
-
 type TimelineUpdate = {
   id: string;
   content: string;
@@ -144,45 +40,21 @@ type TimelineUpdate = {
   alertTitle: string;
 };
 
-const AdminStatCard: React.FC<{
-  label: string;
-  value: number | string;
-  icon: React.ReactNode;
-  accent: string;
-  subtext: string;
-}> = ({ label, value, icon, accent, subtext }) => (
-  <div className={`bg-white rounded-lg shadow-md p-4 border-l-4 ${accent} transition hover:shadow-lg duration-200`}>
-    <div className="flex items-center justify-between gap-3">
-      <div>
-        <p className="text-[10px] text-gray-400 uppercase tracking-widest font-black">{label}</p>
-        <p className="text-3xl font-headline font-black text-army-green-900 tabular-nums">{value}</p>
-        <p className="text-[10px] text-gray-500 font-mono mt-0.5">{subtext}</p>
-      </div>
-      <div className="p-3 rounded-full bg-army-khaki-100 text-army-green-800">
-        {icon}
-      </div>
-    </div>
-  </div>
-);
-
-const formatTimestamp = (value: string) => {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return date.toLocaleString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-};
+const formatTimestamp = (value: string) =>
+  new Date(value).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 
 const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
 
+const Kpi: React.FC<{ label: string; value: number; note: string }> = ({ label, value, note }) => (
+  <div className="px-5 py-4">
+    <p className="text-xs text-ink-muted">{label}</p>
+    <p className="mt-1 text-[28px] font-semibold leading-none num">{value}</p>
+    <p className="mt-2 text-xs text-ink-faint">{note}</p>
+  </div>
+);
+
 const AdminDashboard: React.FC = () => {
-  const navigate = useNavigate();
   const { alerts, clearAlerts } = useAlerts();
-  const { logout } = useAuth();
   const [locationNames, setLocationNames] = useState<Record<string, string>>({});
   const [streamFilter, setStreamFilter] = useState<StreamFilter>('all');
   const [openFrame, setOpenFrame] = useState<string | null>(null);
@@ -275,10 +147,12 @@ const AdminDashboard: React.FC = () => {
   const exportToCSV = () => {
     if (reports.length === 0) return;
 
-    const header = ['Timestamp', 'Location', 'Class', 'Count'];
+    const header = ['Timestamp', 'Location', 'Class', 'Count', 'Confidence', 'Source', 'Email sent'];
     const rows = reports.flatMap((report) =>
       Object.entries(report.counts).map(([cls, count]) =>
-        [report.timestamp, report.location, cls, count].map(csvCell).join(',')
+        [report.timestamp, report.location, cls, count, report.confidence != null ? Math.round(report.confidence) : '', report.source, report.emailSent ? 'yes' : 'no']
+          .map(csvCell)
+          .join(',')
       )
     );
     const csv = [header.map(csvCell).join(','), ...rows].join('\n');
@@ -286,19 +160,23 @@ const AdminDashboard: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `bhartiya_seema_intel_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `alerts_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const handleLogout = () => {
-    logout().finally(() => navigate('/admin/login'));
-  };
-
-  const totalSignatures = stats.total_people + stats.total_vehicles;
   const visibleReports = reports.filter(
     (STREAM_FILTERS.find((filter) => filter.id === streamFilter) ?? STREAM_FILTERS[0]).match,
   );
+
+  const emailsSent = reports.filter((r) => r.emailSent).length;
+
+  const byClass = useMemo(() => {
+    const totals: Record<string, number> = {};
+    reports.forEach((r) => { totals[r.cls] = (totals[r.cls] ?? 0) + 1; });
+    return Object.entries(totals).sort((a, b) => b[1] - a[1]);
+  }, [reports]);
+  const maxClass = byClass[0]?.[1] ?? 1;
 
   useEffect(() => {
     if (!openFrame) return;
@@ -307,235 +185,160 @@ const AdminDashboard: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [openFrame]);
 
+  const handleClear = () => {
+    if (confirm('Hide all current alerts from this feed? They stay in the backend records.')) clearAlerts();
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
       <Header />
 
-      <main className="flex-grow bg-army-khaki-50 py-6">
-        <div className="container mx-auto px-4">
-          <section className="bg-army-green-800 text-white rounded-lg shadow-army p-6 mb-6 border-l-4 border-army-gold overflow-hidden relative">
-            <div className="absolute right-4 top-4 opacity-10">
-              <ShieldCheck className="h-28 w-28 text-army-gold" />
-            </div>
-            <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-              <div>
-                <span className="text-army-gold text-xs font-semibold uppercase tracking-wider font-mono flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-army-gold animate-ping" />
-                  ADMIN COMMAND CENTER
-                </span>
-                <h1 className="text-3xl font-headline font-bold mt-1">Mission Control Dashboard</h1>
-                <p className="text-army-khaki-200 text-xs font-mono">
-                  Classified access active &bull; Sector 7G &bull; Live surveillance intelligence
-                </p>
-              </div>
+      <main className="flex-grow px-4 py-6 lg:px-6">
+        <div className="mx-auto max-w-[1400px]">
+          <PageHeader
+            title="Command"
+            subtitle="Every alert from every camera, with captured frames and email status."
+            actions={
+              <>
+                <button onClick={handleClear} className="btn btn-secondary" disabled={!reports.length}>
+                  <Trash2 className="h-4 w-4" /> Clear feed
+                </button>
+                <button onClick={exportToCSV} className="btn btn-primary" disabled={!reports.length}>
+                  <Download className="h-4 w-4" /> Export CSV
+                </button>
+              </>
+            }
+          />
 
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={clearAlerts}
-                  className="btn bg-army-red-600 text-white hover:bg-army-red-700 flex items-center font-bold text-xs py-2"
-                >
-                  <Trash2 className="h-4 w-4 mr-2" />
-                  Clear Feed
-                </button>
-                <button
-                  onClick={exportToCSV}
-                  className="btn bg-army-gold text-army-green-950 hover:bg-army-gold/80 flex items-center font-bold text-xs py-2"
-                >
-                  <Download className="h-4 w-4 mr-2" />
-                  Export Intel
-                </button>
-                <button
-                  onClick={handleLogout}
-                  className="btn btn-secondary flex items-center font-bold text-xs py-2"
-                >
-                  <LogOut className="h-4 w-4 mr-2" />
-                  Logout
-                </button>
-              </div>
-            </div>
+          <section className="panel grid grid-cols-2 lg:grid-cols-4 [&>*]:border-line max-lg:[&>*:nth-child(odd)]:border-r max-lg:[&>*:nth-child(-n+2)]:border-b lg:[&>*:not(:last-child)]:border-r">
+            <Kpi label="Alerts" value={reports.length} note={`${reports.filter((r) => r.source === 'manual').length} filed by officers`} />
+            <Kpi label="People detected" value={stats.total_people} note="Sum of counts across alerts" />
+            <Kpi label="Vehicles detected" value={stats.total_vehicles} note="Cars, trucks, buses, bikes" />
+            <Kpi label="Email alerts sent" value={emailsSent} note={reports.length ? `${Math.round((emailsSent / reports.length) * 100)}% of alerts` : '—'} />
           </section>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-            <AdminStatCard
-              label="Total Persons"
-              value={stats.total_people.toString().padStart(3, '0')}
-              icon={<Users className="h-6 w-6" />}
-              accent="border-green-500"
-              subtext="Confirmed person signatures"
-            />
-            <AdminStatCard
-              label="Total Vehicles"
-              value={stats.total_vehicles.toString().padStart(3, '0')}
-              icon={<Truck className="h-6 w-6" />}
-              accent="border-blue-500"
-              subtext="Confirmed vehicle signatures"
-            />
-            <AdminStatCard
-              label="Total Signatures"
-              value={totalSignatures.toString().padStart(3, '0')}
-              icon={<ShieldCheck className="h-6 w-6" />}
-              accent="border-amber-500"
-              subtext="YOLO/camera intelligence total"
-            />
-            <AdminStatCard
-              label="Reports Authored"
-              value={reports.length.toString().padStart(3, '0')}
-              icon={<FileText className="h-6 w-6" />}
-              accent="border-saffron"
-              subtext="Exportable admin records"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-            <section className="xl:col-span-2 bg-white rounded-lg shadow-md border border-gray-200 overflow-hidden">
-              <div className="p-5 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <h2 className="text-sm font-headline font-bold uppercase tracking-wider text-army-green-800 flex items-center gap-2">
-                  <BarChart3 className="h-5 w-5 text-army-green-700" />
-                  Tactical Dispatch Stream
-                </h2>
-                <span className="inline-flex items-center rounded-full bg-green-50 px-3 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-green-700 border border-green-200">
-                  <Radio className="h-3.5 w-3.5 mr-1.5 animate-pulse" />
-                  Live feed
-                </span>
+          <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-12">
+            <section className="panel overflow-hidden xl:col-span-8">
+              <div className="panel-header">
+                <h2 className="panel-title">Alert stream</h2>
+                <div className="flex gap-1" role="tablist">
+                  {STREAM_FILTERS.map((filter) => {
+                    const count = reports.filter(filter.match).length;
+                    const active = streamFilter === filter.id;
+                    return (
+                      <button
+                        key={filter.id}
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setStreamFilter(filter.id)}
+                        className={`h-7 rounded-md px-2.5 text-xs ${active ? 'bg-army-green-800 text-white' : 'text-ink-muted hover:bg-black/5'}`}
+                      >
+                        {filter.label} <span className={`num ${active ? 'text-white/70' : 'text-ink-faint'}`}>{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="px-5 pt-4 flex flex-wrap gap-2" role="tablist" aria-label="Filter dispatch stream">
-                {STREAM_FILTERS.map((filter) => {
-                  const count = reports.filter(filter.match).length;
-                  const active = streamFilter === filter.id;
-                  return (
-                    <button
-                      key={filter.id}
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setStreamFilter(filter.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition ${
-                        active
-                          ? 'border-army-green-800 bg-army-green-800 text-army-gold'
-                          : 'border-gray-200 bg-white text-gray-600 hover:border-army-green-300'
-                      }`}
-                    >
-                      {filter.label}
-                      <span className={`rounded-full px-1.5 text-[10px] tabular-nums ${active ? 'bg-army-gold/20' : 'bg-gray-100'}`}>{count}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {visibleReports.length === 0 ? (
+                <EmptyState title="No alerts in this view" />
+              ) : (
+                <div className="max-h-[640px] overflow-auto">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 z-10 bg-white">
+                      <tr className="border-b border-line text-left text-xs text-ink-muted">
+                        <th className="px-4 py-2.5 font-medium">Detection</th>
+                        <th className="px-4 py-2.5 font-medium">Location</th>
+                        <th className="px-4 py-2.5 font-medium text-right">Conf.</th>
+                        <th className="px-4 py-2.5 font-medium">Email</th>
+                        <th className="px-4 py-2.5 font-medium text-right">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {visibleReports.map((r) => {
+                        const src = r.frameUrl ? toFrameSrc(r.frameUrl) : null;
+                        return (
+                          <tr key={r.id} className="hover:bg-gray-50">
+                            <td className="px-4 py-2.5">
+                              <div className="flex items-center gap-3">
+                                {src ? (
+                                  <button onClick={() => setOpenFrame(src)} className="shrink-0" aria-label="Open captured frame">
+                                    <img src={src} alt="" loading="lazy" className="h-10 w-14 rounded object-cover bg-gray-100 hover:opacity-90" />
+                                  </button>
+                                ) : (
+                                  <span className="flex h-10 w-14 shrink-0 items-center justify-center rounded border border-dashed border-line text-[10px] text-ink-faint">
+                                    {r.source === 'manual' ? 'Report' : '—'}
+                                  </span>
+                                )}
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-medium capitalize text-ink">{r.cls}{r.count > 1 ? ` × ${r.count}` : ''}</span>
+                                    <SeverityBadge severity={r.severity} />
+                                  </div>
+                                  <span className="text-xs text-ink-faint">{r.source === 'manual' ? 'Officer report' : 'AI camera'}</span>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5 text-ink-muted whitespace-nowrap">{r.location}</td>
+                            <td className="px-4 py-2.5 text-right num">{r.confidence != null ? `${Math.round(r.confidence)}%` : '—'}</td>
+                            <td className="px-4 py-2.5">
+                              {r.emailSent ? (
+                                <span className="inline-flex items-center gap-1 text-xs text-emerald-700"><MailCheck className="h-3.5 w-3.5" /> Sent</span>
+                              ) : (
+                                <span className="text-xs text-ink-faint">Not sent</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                              <span className="block num text-ink">{formatTimestamp(r.timestamp)}</span>
+                              <span className="text-xs text-ink-faint">{timeAgo(r.timestamp)}</span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
 
-              <div className="p-5">
-                {visibleReports.length > 0 ? (
-                  <ul className="space-y-3 max-h-[640px] overflow-y-auto pr-1 custom-scrollbar">
-                    {visibleReports.map((report) => (
-                      <DispatchRow key={report.id} report={report} onOpenFrame={setOpenFrame} />
+            <aside className="space-y-6 xl:col-span-4">
+              <Panel title="Alerts by object">
+                {byClass.length ? (
+                  <ul className="space-y-3 px-4 py-4">
+                    {byClass.map(([cls, n]) => (
+                      <li key={cls}>
+                        <div className="flex justify-between text-sm">
+                          <span className="capitalize text-ink">{cls}</span>
+                          <span className="num text-ink-muted">{n}</span>
+                        </div>
+                        <div className="mt-1 h-1.5 rounded-full bg-gray-100">
+                          <div className="h-1.5 rounded-full bg-army-green-700" style={{ width: `${(n / maxClass) * 100}%` }} />
+                        </div>
+                      </li>
                     ))}
                   </ul>
                 ) : (
-                  <div className="min-h-[280px] flex flex-col items-center justify-center text-center text-gray-500">
-                    <FileText className="h-12 w-12 text-army-green-200 mb-3" />
-                    <p className="text-sm font-bold text-army-green-900">
-                      {reports.length ? 'No records match this filter' : 'No live surveillance records yet'}
-                    </p>
-                    <p className="text-xs mt-1 max-w-md">
-                      Admin reports appear here only after YOLO/camera detections create real alerts.
-                    </p>
-                  </div>
+                  <EmptyState title="No data yet" />
                 )}
-              </div>
-            </section>
+              </Panel>
 
-            <aside className="space-y-6">
-              <section className="bg-white rounded-lg shadow-md border border-gray-200 overflow-hidden">
-                <div className="p-5 border-b border-gray-200">
-                  <h2 className="text-sm font-headline font-bold uppercase tracking-wider text-army-green-800 flex items-center gap-2">
-                    <MessageSquare className="h-5 w-5 text-army-green-700" />
-                    Field Officer Comms
-                  </h2>
-                </div>
-
-                <div className="p-5">
-                  {timelineUpdates.length > 0 ? (
-                    <div className="space-y-3">
-                      {timelineUpdates.map((update) => (
-                        <div
-                          key={update.id}
-                          className={`rounded-lg border-l-4 p-3 ${
-                            update.status === 'resolved'
-                              ? 'bg-green-50 border-green-500'
-                              : update.status === 'investigating'
-                                ? 'bg-amber-50 border-amber-500'
-                                : 'bg-army-khaki-50 border-army-gold'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-3 mb-2">
-                            <span className="text-[10px] font-mono text-gray-500">
-                              {formatTimestamp(update.timestamp)}
-                            </span>
-                            {update.status === 'resolved' ? (
-                              <CheckCircle2 className="h-4 w-4 text-green-600" />
-                            ) : update.status === 'investigating' ? (
-                              <AlertOctagon className="h-4 w-4 text-amber-600" />
-                            ) : (
-                              <Activity className="h-4 w-4 text-army-green-700" />
-                            )}
-                          </div>
-                          <p className="text-sm text-gray-800 leading-relaxed font-semibold">{update.content}</p>
-                          <p className="text-[10px] text-gray-500 mt-2 font-mono">Ref: {update.alertTitle}</p>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="min-h-[180px] flex flex-col items-center justify-center text-center text-gray-500">
-                      <MessageSquare className="h-10 w-10 text-army-green-200 mb-3" />
-                      <p className="text-sm font-bold text-army-green-900">No active memos</p>
-                      <p className="text-xs mt-1">Officer updates will appear after field review.</p>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              <section className="bg-white rounded-lg shadow-md border border-gray-200 p-5">
-                <h2 className="text-sm font-headline font-bold uppercase tracking-wider text-army-green-800 flex items-center gap-2 mb-4">
-                  <ShieldCheck className="h-5 w-5 text-army-gold" />
-                  Command Directives
-                </h2>
-                <div className="space-y-3">
-                  {[
-                    'Confirm all boundary calibration before night surveillance begins.',
-                    'Dispatch patrol review only after camera or YOLO confidence is recorded.',
-                    'Export intel at shift handover for command archive review.',
-                  ].map((directive) => (
-                    <div key={directive} className="flex gap-3 rounded-md bg-army-khaki-50 border border-army-khaki-200 p-3">
-                      <span className="mt-1 h-2 w-2 rounded-full bg-army-gold flex-shrink-0" />
-                      <p className="text-xs text-gray-700 leading-relaxed font-semibold">{directive}</p>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              <section className="bg-army-green-950 text-army-khaki-100 rounded-lg shadow-md p-5 border border-army-gold/30 overflow-hidden relative">
-                <div className="absolute right-0 top-0 opacity-10">
-                  <ShieldCheck className="h-28 w-28 text-army-gold" />
-                </div>
-                <div className="relative">
-                  <h2 className="text-sm font-headline font-bold uppercase tracking-wider flex items-center gap-2 mb-4">
-                    <MapPin className="h-5 w-5 text-army-gold" />
-                    Sector Map Overlays
-                  </h2>
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div className="rounded-md border border-army-gold/20 bg-army-green-900/80 p-3">
-                      <p className="text-army-gold font-headline font-black text-2xl">{reports.length}</p>
-                      <p className="text-army-khaki-200 font-mono">active reports</p>
-                    </div>
-                    <div className="rounded-md border border-army-gold/20 bg-army-green-900/80 p-3">
-                      <p className="text-army-gold font-headline font-black text-2xl">{totalSignatures}</p>
-                      <p className="text-army-khaki-200 font-mono">signatures</p>
-                    </div>
-                  </div>
-                  <p className="mt-4 text-[10px] leading-relaxed text-army-khaki-200 font-mono">
-                    Session totals are evaluated from live surveillance alerts and officer-confirmed incident updates.
-                  </p>
-                </div>
-              </section>
+              <Panel title="Officer updates">
+                {timelineUpdates.length ? (
+                  <ol className="divide-y divide-line">
+                    {timelineUpdates.slice(0, 8).map((u) => (
+                      <li key={u.id} className="px-4 py-3 text-sm">
+                        <p className="text-ink">{u.content}</p>
+                        <p className="mt-1 flex items-center gap-2 text-xs text-ink-faint">
+                          {u.alertTitle} · {timeAgo(u.timestamp)}
+                          {u.status && <StatusBadge status={u.status} />}
+                        </p>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <EmptyState title="No updates yet" hint="Notes officers add to alerts show up here." />
+                )}
+              </Panel>
             </aside>
           </div>
         </div>
@@ -549,9 +352,9 @@ const AdminDashboard: React.FC = () => {
           className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/80 p-4"
           onClick={() => setOpenFrame(null)}
         >
-          <img src={openFrame} alt="Captured alert frame" className="max-h-[85vh] max-w-full rounded-lg shadow-2xl" />
-          <button className="absolute top-4 right-4 rounded-full bg-white/10 px-3 py-1 text-sm font-bold text-white hover:bg-white/20">
-            Close ✕
+          <img src={openFrame} alt="Captured alert frame" className="max-h-[85vh] max-w-full rounded" />
+          <button className="absolute right-4 top-4 rounded p-2 text-white/80 hover:bg-white/10" aria-label="Close">
+            <X className="h-5 w-5" />
           </button>
         </div>
       )}

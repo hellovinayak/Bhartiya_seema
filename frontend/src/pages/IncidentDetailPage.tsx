@@ -65,7 +65,7 @@ const IncidentDetailPage: React.FC = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Header />
-        <main className="flex-grow bg-army-khaki-50 py-6 flex items-center justify-center">
+        <main className="flex-grow px-4 lg:px-6 py-6 flex items-center justify-center">
           <div className="text-center">
             <div className="inline-block animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-army-green-600"></div>
             <p className="mt-2 text-army-green-700">Loading incident details...</p>
@@ -80,9 +80,9 @@ const IncidentDetailPage: React.FC = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Header />
-        <main className="flex-grow bg-army-khaki-50 py-6">
-          <div className="container mx-auto px-4">
-            <div className="bg-white rounded-lg shadow-md p-6 text-center">
+        <main className="flex-grow px-4 lg:px-6 py-6">
+          <div className="mx-auto max-w-[1400px]">
+            <div className="bg-white rounded-lg border border-line p-6 text-center">
               <AlertTriangle className="h-12 w-12 text-army-red-500 mx-auto mb-4" />
               <h2 className="text-xl font-bold text-army-red-700 mb-2">Error</h2>
               <p className="text-gray-600 mb-4">{error || 'Incident not found'}</p>
@@ -104,19 +104,15 @@ const IncidentDetailPage: React.FC = () => {
     <div className="min-h-screen flex flex-col">
       <Header />
       
-      <main className="flex-grow bg-army-khaki-50 py-6">
-        <div className="container mx-auto px-4">
-          <div className="flex items-center mb-6">
-            <button
-              className="flex items-center text-army-green-700 hover:text-army-green-900 mr-4"
-              onClick={handleBack}
-            >
-              <ChevronLeft className="h-5 w-5" />
-              <span>Back to Incidents</span>
-            </button>
-            <h1 className="text-2xl font-headline font-bold text-army-green-800">Incident Details</h1>
-          </div>
-          
+      <main className="flex-grow px-4 lg:px-6 py-6">
+        <div className="mx-auto max-w-[1400px]">
+          <button
+            className="mb-4 inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink print:hidden"
+            onClick={handleBack}
+          >
+            <ChevronLeft className="h-4 w-4" /> Incidents
+          </button>
+
           <IncidentDetail incident={incident} onAddUpdate={handleAddUpdate} />
         </div>
       </main>

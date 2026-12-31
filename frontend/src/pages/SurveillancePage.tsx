@@ -20,7 +20,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Bell, Camera, Moon, Pause, Play, Settings, Square, Upload, Users, Truck, Siren,
+  Bell, Camera, Moon, Pause, Play, Square, Upload, Users, Truck,
 } from 'lucide-react';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
@@ -434,8 +434,8 @@ const SurveillancePage: React.FC = () => {
 
       <Header />
 
-      <main className="flex-grow bg-army-khaki-50 py-8">
-        <div className="container mx-auto px-4">
+      <main className="flex-grow px-4 lg:px-6 py-8">
+        <div className="mx-auto max-w-[1400px]">
           <div className="flex flex-col lg:flex-row gap-8">
 
             {/* ── Left: night-vision detection feed (terminal style) ─────────── */}
@@ -567,10 +567,9 @@ const SurveillancePage: React.FC = () => {
             {/* ── Right: detection control (normal UI) ───────────────────────── */}
             <aside className="lg:w-1/3 space-y-5">
               {/* Status + session */}
-              <section className="bg-white rounded-xl shadow-md border border-gray-200 overflow-hidden">
-                <div className="px-5 py-4 border-b flex items-center justify-between">
-                  <h3 className="font-headline font-bold text-army-green-800 flex items-center gap-2">
-                    <Siren className="h-5 w-5" />Detection
+              <section className="bg-white rounded-lg border border-line overflow-hidden">
+                <div className="panel-header">
+                  <h3 className="panel-title">Detection
                   </h3>
                   <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${isBackendReady ? 'text-green-700 bg-green-50 border-green-200' : 'text-amber-700 bg-amber-50 border-amber-200'}`}>
                     {isBackendReady ? 'AI online' : 'AI offline'}
@@ -582,8 +581,8 @@ const SurveillancePage: React.FC = () => {
                     {isDetecting && Object.keys(objectCounts).length > 0 ? (
                       <div className="flex flex-wrap gap-2">
                         {Object.entries(objectCounts).map(([label, count]) => (
-                          <span key={label} className="inline-flex items-center gap-1.5 rounded-full bg-army-khaki-100 px-3 py-1 text-sm font-semibold text-army-green-900 capitalize">
-                            {label}<span className="rounded-full bg-army-green-800 px-1.5 text-xs text-army-gold tabular-nums">{count}</span>
+                          <span key={label} className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 text-sm font-medium text-ink capitalize">
+                            {label}<span className="text-xs text-ink-muted tabular-nums">{count}</span>
                           </span>
                         ))}
                       </div>
@@ -598,9 +597,9 @@ const SurveillancePage: React.FC = () => {
                       ['People seen', sessionStats.total_people, <Users key="u" className="h-4 w-4" />],
                       ['Vehicles seen', sessionStats.total_vehicles, <Truck key="t" className="h-4 w-4" />],
                     ] as const).map(([label, val, icon]) => (
-                      <div key={label} className="rounded-lg border border-gray-200 p-3">
+                      <div key={label} className="rounded-lg border border-line p-3">
                         <div className="text-gray-400">{icon}</div>
-                        <div className="mt-1 text-xl font-headline font-black text-army-green-900 tabular-nums">{val}</div>
+                        <div className="mt-1 text-xl font-semibold text-ink tabular-nums">{val}</div>
                         <div className="text-[11px] text-gray-500">{label}</div>
                       </div>
                     ))}
@@ -610,12 +609,11 @@ const SurveillancePage: React.FC = () => {
               </section>
 
               {/* AI settings */}
-              <section className="bg-white rounded-xl shadow-md border border-gray-200 overflow-hidden">
-                <div className="px-5 py-4 border-b flex items-center justify-between">
-                  <h3 className="font-headline font-bold text-army-green-800 flex items-center gap-2">
-                    <Settings className="h-5 w-5" />AI settings
+              <section className="bg-white rounded-lg border border-line overflow-hidden">
+                <div className="panel-header">
+                  <h3 className="panel-title">AI settings
                   </h3>
-                  {isUpdatingSettings && <span className="text-xs text-army-gold font-semibold animate-pulse">Applying…</span>}
+                  {isUpdatingSettings && <span className="text-xs text-ink-muted">Applying…</span>}
                 </div>
                 <div className="p-5 space-y-4">
                   <label className="block">
@@ -652,7 +650,7 @@ const SurveillancePage: React.FC = () => {
                       onTouchEnd={() => updateAISettings(modelName, minConfidence)}
                       onKeyUp={() => updateAISettings(modelName, minConfidence)}
                       disabled={isUpdatingSettings || !isBackendReady}
-                      className="mt-2 w-full accent-army-green-700 cursor-pointer disabled:opacity-60"
+                      className="mt-2 w-full accent-army-green-800 cursor-pointer disabled:opacity-60"
                     />
                   </label>
                   {settingsError && (
@@ -662,10 +660,9 @@ const SurveillancePage: React.FC = () => {
               </section>
 
               {/* Alert log */}
-              <section className="bg-white rounded-xl shadow-md border border-gray-200 overflow-hidden">
-                <div className="px-5 py-4 border-b flex items-center justify-between">
-                  <h3 className="font-headline font-bold text-army-green-800 flex items-center gap-2">
-                    <Bell className="h-5 w-5" />Alerts this session
+              <section className="bg-white rounded-lg border border-line overflow-hidden">
+                <div className="panel-header">
+                  <h3 className="panel-title">Alerts this session
                   </h3>
                   <span className="text-xs font-semibold text-gray-500 tabular-nums">{dispatchLog.length}</span>
                 </div>
@@ -673,13 +670,13 @@ const SurveillancePage: React.FC = () => {
                   {dispatchLog.length > 0 ? dispatchLog.map((entry) => (
                     <li key={entry.id} className="flex items-center gap-3 px-5 py-3">
                       {entry.frameUrl ? (
-                        <img src={frameSrc(entry.frameUrl)} alt={`Captured frame: ${entry.cls}`} className="h-11 w-16 rounded object-cover border border-gray-200 shrink-0" />
+                        <img src={frameSrc(entry.frameUrl)} alt={`Captured frame: ${entry.cls}`} className="h-11 w-16 rounded object-cover border border-line shrink-0" />
                       ) : (
                         <span className="h-11 w-16 rounded bg-gray-100 shrink-0" />
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold capitalize text-army-green-900">{entry.cls}</span>
+                          <span className="font-medium capitalize text-ink">{entry.cls}</span>
                           <span className="text-xs text-gray-400 tabular-nums">{entry.timestamp}</span>
                         </div>
                         <div className="text-xs text-gray-500 truncate">{entry.conf}% confidence · {entry.location}</div>

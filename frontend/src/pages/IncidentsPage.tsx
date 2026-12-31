@@ -1,95 +1,47 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { 
-  Download, Edit3, Eye, Filter, PlusCircle, Search, Trash2, 
-  UserCheck, X, ShieldAlert, ShieldCheck, Siren, Activity, 
-  BarChart2, Radio
-} from 'lucide-react';
+import { Check, Download, Plus, Search, Trash2, X } from 'lucide-react';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
-import IncidentCard from '../components/dashboard/IncidentCard';
 import { useAuth } from '../contexts/AuthContext';
 import { useAlerts } from '../contexts/AlertContext';
 import { BorderIncident, DetectionLabel } from '../types';
+import { EmptyState, PageHeader, SeverityBadge, StatusBadge, timeAgo } from '../components/ui';
 
-const PAGE_SIZE = 9;
+const PAGE_SIZE = 15;
+
+const STATUS_OPTIONS: [BorderIncident['status'], string][] = [
+  ['reported', 'New'],
+  ['investigating', 'Investigating'],
+  ['under-review', 'Under review'],
+  ['officer-assigned', 'Assigned'],
+  ['patrol-dispatched', 'Patrol out'],
+  ['resolved', 'Resolved'],
+  ['false-alarm', 'False alarm'],
+];
 
 const IncidentsPage: React.FC = () => {
   const { user, hasRole } = useAuth();
-  const { 
-    incidents, 
-    officers, 
-    sectors, 
-    updateIncident, 
-    deleteIncident, 
-    loading 
-  } = useAlerts();
+  const { incidents, officers, sectors, updateIncident, deleteIncident, loading } = useAlerts();
   const navigate = useNavigate();
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<BorderIncident['status'] | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<BorderIncident['status'] | 'all' | 'open'>('open');
   const [severityFilter, setSeverityFilter] = useState<BorderIncident['severity'] | 'all'>('all');
   const [zoneFilter, setZoneFilter] = useState('all');
   const [objectFilter, setObjectFilter] = useState<DetectionLabel | 'all'>('all');
   const [dateFilter, setDateFilter] = useState('all');
   const [sortMode, setSortMode] = useState<'newest' | 'priority'>('newest');
-  const [showFilters, setShowFilters] = useState(true);
   const [page, setPage] = useState(1);
 
-  // Compute live command statistics
-  const stats = useMemo(() => {
-    const total = incidents.length;
-    const active = incidents.filter(i => ['reported', 'under-review', 'officer-assigned', 'patrol-dispatched'].includes(i.status)).length;
-    const dispatched = incidents.filter(i => i.status === 'patrol-dispatched').length;
-    const resolved = incidents.filter(i => i.status === 'resolved').length;
-    const falseAlarms = incidents.filter(i => i.status === 'false-alarm').length;
-    const falseAlarmRate = total > 0 ? Math.round((falseAlarms / total) * 100) : 0;
-    
+  const counts = useMemo(() => {
+    const open = incidents.filter((i) => i.status !== 'resolved' && i.status !== 'false-alarm');
     return {
-      active,
-      dispatched,
-      resolved,
-      reliability: Math.max(0, 100 - falseAlarmRate)
+      open: open.length,
+      critical: open.filter((i) => i.severity === 'critical').length,
+      unassigned: open.filter((i) => !i.assignedTo && !i.assignedOfficer).length,
+      resolved: incidents.filter((i) => i.status === 'resolved').length,
     };
-  }, [incidents]);
-
-  // Compute a vertical tactical chronological event ticker log dynamically
-  const tacticalEvents = useMemo(() => {
-    const events: Array<{
-      id: string;
-      title: string;
-      content: string;
-      timestamp: string;
-      severity: BorderIncident['severity'];
-      status: BorderIncident['status'];
-    }> = [];
-
-    incidents.forEach(inc => {
-      // Add the initial report trigger
-      events.push({
-        id: `report_${inc.id}_${inc.reportedAt}`,
-        title: inc.title,
-        content: `AI Sensor Trigger: Detected ${inc.objectType || inc.type} near ${inc.zone || 'Border Fence'} (Confidence: ${inc.aiConfidence || 75}%).`,
-        timestamp: inc.reportedAt,
-        severity: inc.severity,
-        status: 'reported'
-      });
-
-      // Add each manual/automated update
-      inc.updates.forEach(up => {
-        events.push({
-          id: `up_${up.id}_${up.timestamp}`,
-          title: inc.title,
-          content: up.content,
-          timestamp: up.timestamp,
-          severity: inc.severity,
-          status: up.status || inc.status
-        });
-      });
-    });
-
-    // Sort newest first
-    return events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()).slice(0, 12);
   }, [incidents]);
 
   const objectTypes = useMemo(
@@ -105,7 +57,7 @@ const IncidentsPage: React.FC = () => {
       const age = Date.now() - new Date(incident.reportedAt).getTime();
       return (
         (!searchTerm || searchable.includes(searchTerm.toLowerCase())) &&
-        (statusFilter === 'all' || incident.status === statusFilter) &&
+        (statusFilter === 'all' || (statusFilter === 'open' ? incident.status !== 'resolved' && incident.status !== 'false-alarm' : incident.status === statusFilter)) &&
         (severityFilter === 'all' || incident.severity === severityFilter) &&
         (zoneFilter === 'all' || incident.zone === zoneFilter) &&
         (objectFilter === 'all' || incident.objectType === objectFilter) &&
@@ -127,7 +79,7 @@ const IncidentsPage: React.FC = () => {
 
   const resetFilters = () => {
     setSearchTerm('');
-    setStatusFilter('all');
+    setStatusFilter('open');
     setSeverityFilter('all');
     setZoneFilter('all');
     setObjectFilter('all');
@@ -155,7 +107,7 @@ const IncidentsPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `bhartiya-seema-tactical-report-${Date.now()}.json`;
+    link.download = `incidents-${Date.now()}.json`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -170,7 +122,7 @@ const IncidentsPage: React.FC = () => {
         ...incident.updates,
         {
           id: `assign_${Date.now()}`,
-          content: `Assigned to ${officer?.name || officerId} (${officer?.rank || 'Field Officer'}) by Command Center. Status updated to OFFICER ASSIGNED.`,
+          content: `Assigned to ${officer?.name || officerId} (${officer?.rank || 'Field Officer'}) by ${user?.name ?? 'command'}.`,
           timestamp: new Date().toISOString(),
           updatedBy: user?.id || 'command',
           status: incident.status === 'reported' ? 'officer-assigned' : incident.status,
@@ -179,346 +131,200 @@ const IncidentsPage: React.FC = () => {
     });
   };
 
+  const resolve = (incident: BorderIncident) =>
+    updateIncident(incident.id, {
+      status: 'resolved',
+      updates: [
+        ...incident.updates,
+        {
+          id: `resolve_${Date.now()}`,
+          content: `Marked resolved by ${user?.name ?? 'officer'}.`,
+          timestamp: new Date().toISOString(),
+          updatedBy: user?.id || 'officer',
+          status: 'resolved',
+        },
+      ],
+    });
+
+  const filtersActive =
+    searchTerm || statusFilter !== 'open' || severityFilter !== 'all' || zoneFilter !== 'all' || objectFilter !== 'all' || dateFilter !== 'all';
+
+  const zones = sectors.length ? sectors.map((s) => s.name) : Array.from(new Set(incidents.map((i) => i.zone).filter(Boolean))) as string[];
+
   return (
     <div className="min-h-screen flex flex-col">
       <Header />
 
-      <main className="flex-grow bg-army-khaki-50 py-6">
-        <div className="container mx-auto px-4">
-          
-          {/* Page Title & Controls Header */}
-          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6">
-            <div>
-              <h1 className="text-2xl font-headline font-bold text-army-green-800 uppercase tracking-tight flex items-center gap-2">
-                <Siren className="h-6 w-6 text-army-red-600 animate-pulse" />
-                AI Border Incident Command
-              </h1>
-              <p className="text-xs text-gray-600 font-mono">
-                OPERATIONAL TELEMETRY &bull; FIELD TACTICAL DISPATCH CENTER &bull; PERIMETER ZERO LINE
-              </p>
+      <main className="flex-grow px-4 lg:px-6 py-6">
+        <div className="mx-auto max-w-[1400px]">
+          <PageHeader
+            title="Incidents"
+            subtitle={
+              <>
+                {counts.open} open
+                {counts.critical > 0 && <> · <span className="text-sev-critical">{counts.critical} critical</span></>}
+                {' '}· {counts.unassigned} unassigned · {counts.resolved} resolved
+              </>
+            }
+            actions={
+              <>
+                <button onClick={exportReport} className="btn btn-secondary" disabled={!sortedIncidents.length}>
+                  <Download className="h-4 w-4" /> Export
+                </button>
+                <button onClick={() => navigate('/incidents/new')} className="btn btn-primary">
+                  <Plus className="h-4 w-4" /> New incident
+                </button>
+              </>
+            }
+          />
+
+          <section className="panel">
+            {/* Toolbar */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
+              <div className="relative min-w-[220px] flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" />
+                <input
+                  type="search"
+                  value={searchTerm}
+                  onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
+                  placeholder="Search title, zone, officer…"
+                  className="form-input h-9 pl-9"
+                  aria-label="Search incidents"
+                />
+              </div>
+              <select aria-label="Status" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value as typeof statusFilter); setPage(1); }} className="form-input h-9 w-auto">
+                <option value="open">Open</option>
+                <option value="all">All statuses</option>
+                {STATUS_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+              <select aria-label="Severity" value={severityFilter} onChange={(e) => { setSeverityFilter(e.target.value as typeof severityFilter); setPage(1); }} className="form-input h-9 w-auto">
+                <option value="all">Any severity</option>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+              <select aria-label="Zone" value={zoneFilter} onChange={(e) => { setZoneFilter(e.target.value); setPage(1); }} className="form-input h-9 w-auto">
+                <option value="all">All zones</option>
+                {zones.map((z) => <option key={z} value={z}>{z}</option>)}
+              </select>
+              {objectTypes.length > 0 && (
+                <select aria-label="Object" value={objectFilter} onChange={(e) => { setObjectFilter(e.target.value as typeof objectFilter); setPage(1); }} className="form-input h-9 w-auto capitalize">
+                  <option value="all">Any object</option>
+                  {objectTypes.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              )}
+              <select aria-label="Date" value={dateFilter} onChange={(e) => { setDateFilter(e.target.value); setPage(1); }} className="form-input h-9 w-auto">
+                <option value="all">Any time</option>
+                <option value="24h">Last 24 hours</option>
+                <option value="7d">Last 7 days</option>
+              </select>
+              <select aria-label="Sort" value={sortMode} onChange={(e) => setSortMode(e.target.value as typeof sortMode)} className="form-input h-9 w-auto">
+                <option value="newest">Newest first</option>
+                <option value="priority">Highest severity</option>
+              </select>
+              {filtersActive && (
+                <button onClick={resetFilters} className="btn btn-ghost h-9 px-2.5">
+                  <X className="h-4 w-4" /> Clear
+                </button>
+              )}
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button className="btn bg-army-green-800 hover:bg-army-green-950 text-white flex items-center text-xs py-2" onClick={exportReport}>
-                <Download className="h-3.5 w-3.5 mr-1.5" />
-                Export Tactical Report
-              </button>
-              <button className="btn bg-army-gold hover:bg-army-gold/80 text-army-green-950 flex items-center font-bold text-xs py-2" onClick={() => navigate('/surveillance')}>
-                <Radio className="h-3.5 w-3.5 mr-1.5 animate-pulse" />
-                Open Surveillance Feed
-              </button>
-              <button className="btn btn-primary flex items-center text-xs py-2" onClick={() => navigate('/incidents/new')}>
-                <PlusCircle className="h-3.5 w-3.5 mr-1.5" />
-                Manual Incident Report
-              </button>
-            </div>
-          </div>
 
-          {/* 1. Military Tactical Statistics Strip */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-            
-            <div className="bg-white p-4 rounded-lg shadow-sm border-l-4 border-army-red-600 flex items-center justify-between">
-              <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Active Threats</p>
-                <h3 className="text-2xl font-black text-army-red-700 font-mono">{String(stats.active).padStart(2, '0')}</h3>
-              </div>
-              <div className="p-2 bg-red-50 rounded-full text-army-red-600">
-                <ShieldAlert className="h-6 w-6" />
-              </div>
-            </div>
-
-            <div className="bg-white p-4 rounded-lg shadow-sm border-l-4 border-amber-500 flex items-center justify-between">
-              <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Patrols Dispatched</p>
-                <h3 className="text-2xl font-black text-amber-700 font-mono">{String(stats.dispatched).padStart(2, '0')}</h3>
-              </div>
-              <div className="p-2 bg-amber-50 rounded-full text-amber-600">
-                <Siren className="h-6 w-6 animate-pulse" />
-              </div>
-            </div>
-
-            <div className="bg-white p-4 rounded-lg shadow-sm border-l-4 border-green-600 flex items-center justify-between">
-              <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Secured Sectors</p>
-                <h3 className="text-2xl font-black text-green-700 font-mono">{String(stats.resolved).padStart(2, '0')}</h3>
-              </div>
-              <div className="p-2 bg-green-50 rounded-full text-green-600">
-                <ShieldCheck className="h-6 w-6" />
-              </div>
-            </div>
-
-            <div className="bg-white p-4 rounded-lg shadow-sm border-l-4 border-army-green-700 flex items-center justify-between">
-              <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">AI Target Precision</p>
-                <h3 className="text-2xl font-black text-army-green-800 font-mono">{stats.reliability}%</h3>
-              </div>
-              <div className="p-2 bg-army-khaki-100 rounded-full text-army-green-700">
-                <BarChart2 className="h-6 w-6" />
-              </div>
-            </div>
-
-          </div>
-
-          <div className="flex flex-col lg:flex-row gap-6">
-            
-            {/* Left: Search, Filters, Incidents Grid */}
-            <div className="lg:w-3/4 space-y-6">
-              
-              <div className="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200">
-                
-                {/* Search & Basic Sorting controls */}
-                <div className="p-4 border-b bg-gray-50/50">
-                  <div className="flex flex-col md:flex-row gap-4">
-                    <div className="relative flex-grow">
-                      <Search className="h-5 w-5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        className="form-input pl-10 text-sm font-sans"
-                        placeholder="Search incidents by keyword, sector, code, or officer..."
-                        value={searchTerm}
-                        onChange={(event) => {
-                          setSearchTerm(event.target.value);
-                          setPage(1);
-                        }}
-                      />
-                    </div>
-                    <select className="form-input md:w-48 text-xs font-bold" value={sortMode} onChange={(event) => setSortMode(event.target.value as 'newest' | 'priority')}>
-                      <option value="newest">Sort: Newest First</option>
-                      <option value="priority">Sort: Threat Level</option>
-                    </select>
-                    <button className="btn btn-secondary flex items-center justify-center text-xs py-2" onClick={() => setShowFilters((visible) => !visible)}>
-                      <Filter className="h-3.5 w-3.5 mr-1.5" />
-                      {showFilters ? 'Collapse Filters' : 'Expand Filters'}
-                    </button>
-                  </div>
-
-                  {/* Expanded Tactical Filters */}
-                  {showFilters && (
-                    <div className="mt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-3">
-                      
-                      <div className="space-y-0.5">
-                        <label className="text-[9px] font-black text-gray-400 uppercase tracking-widest">Workflow Status</label>
-                        <select className="form-input text-xs" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as BorderIncident['status'] | 'all')}>
-                          <option value="all">All States</option>
-                          <option value="reported">Reported (NEW)</option>
-                          <option value="under-review">Under Review</option>
-                          <option value="officer-assigned">Officer Assigned</option>
-                          <option value="patrol-dispatched">Patrol Dispatched</option>
-                          <option value="resolved">Resolved</option>
-                          <option value="false-alarm">False Alarm</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-0.5">
-                        <label className="text-[9px] font-black text-gray-400 uppercase tracking-widest">Threat Priority</label>
-                        <select className="form-input text-xs" value={severityFilter} onChange={(event) => setSeverityFilter(event.target.value as BorderIncident['severity'] | 'all')}>
-                          <option value="all">All Severities</option>
-                          <option value="low">Low</option>
-                          <option value="medium">Medium</option>
-                          <option value="high">High</option>
-                          <option value="critical">Critical</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-0.5">
-                        <label className="text-[9px] font-black text-gray-400 uppercase tracking-widest">Sector Zone</label>
-                        <select className="form-input text-xs" value={zoneFilter} onChange={(event) => setZoneFilter(event.target.value)}>
-                          <option value="all">All Sectors</option>
-                          {sectors.map((sector) => <option key={sector.id} value={sector.name}>{sector.name}</option>)}
-                        </select>
-                      </div>
-
-                      <div className="space-y-0.5">
-                        <label className="text-[9px] font-black text-gray-400 uppercase tracking-widest">Target Signature</label>
-                        <select className="form-input text-xs" value={objectFilter} onChange={(event) => setObjectFilter(event.target.value as DetectionLabel | 'all')}>
-                          <option value="all">All Targets</option>
-                          {objectTypes.map((type) => <option key={type} value={type}>{type}</option>)}
-                        </select>
-                      </div>
-
-                      <div className="space-y-0.5">
-                        <label className="text-[9px] font-black text-gray-400 uppercase tracking-widest">Temporal Frame</label>
-                        <select className="form-input text-xs" value={dateFilter} onChange={(event) => setDateFilter(event.target.value)}>
-                          <option value="all">All Timeline</option>
-                          <option value="24h">Last 24 Hours</option>
-                          <option value="7d">Last 7 Days</option>
-                        </select>
-                      </div>
-
-                      <div className="flex items-end">
-                        <button className="btn btn-secondary flex items-center justify-center w-full text-xs py-2 bg-gray-100 hover:bg-gray-200 border-none" onClick={resetFilters}>
-                          <X className="h-3.5 w-3.5 mr-1" />
-                          Reset Filters
-                        </button>
-                      </div>
-
-                    </div>
-                  )}
-                </div>
-
-                {/* Incidents Grid */}
-                <div className="p-6">
-                  {loading ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                      {[1, 2, 3, 4, 5, 6].map((item) => (
-                        <div key={item} className="h-64 bg-gray-100 rounded-lg animate-pulse" />
-                      ))}
-                    </div>
-                  ) : pagedIncidents.length > 0 ? (
-                    <>
-                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-                        {pagedIncidents.map((incident) => (
-                          <div key={incident.id} className="space-y-2 group">
-                            <IncidentCard incident={incident} />
-                            
-                            {/* Command Bar underneath the Incident Card */}
-                            <div className="bg-gray-50 border rounded-lg p-2.5 flex flex-wrap gap-1.5 items-center justify-between shadow-sm">
-                              <Link to={`/incidents/${incident.id}`} className="btn bg-army-green-800 hover:bg-army-green-950 text-white text-[10px] py-1.5 px-3.5 font-bold uppercase tracking-wider flex items-center">
-                                <Eye className="h-3 w-3 mr-1" />
-                                Inspect
-                              </Link>
-                              
-                              <button 
-                                className="btn bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] py-1.5 px-3.5 font-bold uppercase tracking-wider flex items-center" 
-                                onClick={() => updateIncident(incident.id, { 
-                                  status: 'resolved',
-                                  updates: [
-                                    ...incident.updates,
-                                    {
-                                      id: `resolve_${Date.now()}`,
-                                      content: 'Operator marked the incident status as SECURED / RESOLVED.',
-                                      timestamp: new Date().toISOString(),
-                                      updatedBy: user?.id || 'command',
-                                      status: 'resolved'
-                                    }
-                                  ]
-                                })}
+            {loading ? (
+              <EmptyState title="Loading incidents…" />
+            ) : pagedIncidents.length === 0 ? (
+              <EmptyState
+                title={incidents.length ? 'No incidents match these filters' : 'No incidents yet'}
+                hint={incidents.length ? 'Try clearing the filters.' : 'Create one from a detection or with “New incident”.'}
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-line text-left text-xs text-ink-muted">
+                      <th className="px-4 py-2.5 font-medium">Incident</th>
+                      <th className="px-4 py-2.5 font-medium">Severity</th>
+                      <th className="px-4 py-2.5 font-medium">Status</th>
+                      <th className="px-4 py-2.5 font-medium hidden lg:table-cell">Zone</th>
+                      <th className="px-4 py-2.5 font-medium">Assigned to</th>
+                      <th className="px-4 py-2.5 font-medium text-right">Reported</th>
+                      <th className="px-4 py-2.5"><span className="sr-only">Actions</span></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {pagedIncidents.map((incident) => {
+                      const closed = incident.status === 'resolved' || incident.status === 'false-alarm';
+                      return (
+                        <tr key={incident.id} className="group hover:bg-gray-50">
+                          <td className="px-4 py-3 max-w-[360px]">
+                            <Link to={`/incidents/${incident.id}`} className="font-medium text-ink hover:underline">
+                              {incident.title}
+                            </Link>
+                            <p className="truncate text-xs text-ink-faint">
+                              {incident.objectType && <span className="capitalize">{incident.objectType} · </span>}
+                              {incident.description}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3"><SeverityBadge severity={incident.severity} /></td>
+                          <td className="px-4 py-3"><StatusBadge status={incident.status} /></td>
+                          <td className="px-4 py-3 text-ink-muted whitespace-nowrap hidden lg:table-cell">{incident.zone ?? '—'}</td>
+                          <td className="px-4 py-3">
+                            {closed ? (
+                              <span className="text-ink-muted">{incident.assignedOfficer ?? '—'}</span>
+                            ) : (
+                              <select
+                                aria-label={`Assign officer to ${incident.title}`}
+                                value={incident.assignedTo ?? ''}
+                                onChange={(e) => e.target.value && assignOfficer(incident, e.target.value)}
+                                className="h-8 w-40 rounded-md border border-transparent bg-transparent px-2 text-sm text-ink hover:border-line-strong focus:border-army-green-600 focus:outline-none"
                               >
-                                <UserCheck className="h-3 w-3 mr-1" />
-                                Secure
-                              </button>
-
-                              {hasRole('admin', 'commander') && (
-                                <button className="btn bg-rose-600 hover:bg-rose-700 text-white text-[10px] py-1.5 px-2 flex items-center" onClick={() => deleteIncident(incident.id)}>
-                                  <Trash2 className="h-3 w-3" />
+                                <option value="">Unassigned</option>
+                                {officers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                              </select>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right text-ink-muted whitespace-nowrap num">{timeAgo(incident.reportedAt)}</td>
+                          <td className="px-4 py-3">
+                            <div className="flex justify-end gap-1 opacity-60 group-hover:opacity-100">
+                              {!closed && (
+                                <button onClick={() => resolve(incident)} className="rounded p-1.5 text-ink-muted hover:bg-black/5 hover:text-ink" title="Mark resolved" aria-label="Mark resolved">
+                                  <Check className="h-4 w-4" />
                                 </button>
                               )}
-
-                              <select
-                                className="form-input text-[10px] py-1 px-1.5 max-w-[130px] font-sans font-semibold text-army-green-900 focus:ring-0 focus:border-army-gold"
-                                value={incident.assignedTo || ''}
-                                onChange={(event) => assignOfficer(incident, event.target.value)}
-                              >
-                                <option value="">Assign Officer...</option>
-                                {officers.filter((officer) => officer.role !== 'admin').map((officer) => (
-                                  <option key={officer.id} value={officer.id}>{officer.name}</option>
-                                ))}
-                              </select>
-
+                              {hasRole('admin', 'commander') && (
+                                <button
+                                  onClick={() => { if (confirm(`Delete “${incident.title}”?`)) deleteIncident(incident.id); }}
+                                  className="rounded p-1.5 text-ink-muted hover:bg-red-50 hover:text-sev-critical"
+                                  title="Delete"
+                                  aria-label="Delete incident"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              )}
                             </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Pagination Controls */}
-                      <div className="flex flex-col sm:flex-row justify-between items-center gap-3 mt-6 border-t pt-4 text-xs font-mono">
-                        <p className="text-gray-500">
-                          Active telemetry reporting <span className="font-bold text-army-green-800">{pagedIncidents.length}</span> of <span className="font-bold">{sortedIncidents.length}</span> recorded cases
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <button className="btn btn-secondary text-[11px] py-1" disabled={page === 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>
-                            Previous
-                          </button>
-                          <span className="font-bold text-army-green-800">
-                            Sector Frame {page} / {totalPages}
-                          </span>
-                          <button className="btn btn-secondary text-[11px] py-1" disabled={page === totalPages} onClick={() => setPage((current) => Math.min(totalPages, current + 1))}>
-                            Next
-                          </button>
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="text-center py-12">
-                      <Edit3 className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-                      <h3 className="text-lg font-bold text-army-green-800 uppercase tracking-wide">No Sensor Matches Identified</h3>
-                      <p className="text-xs text-gray-500 font-mono">All operational sector parameters currently report CLEAR status.</p>
-                    </div>
-                  )}
-                </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
+            )}
 
-            </div>
-
-            {/* Right Side: Event Ticker Column */}
-            <div className="lg:w-1/4 space-y-6">
-              
-              {/* Tactical Operations Feed */}
-              <div className="bg-white rounded-lg shadow-md overflow-hidden border-t-4 border-army-gold">
-                
-                <div className="p-4 border-b bg-gray-50 flex items-center justify-between">
-                  <h3 className="font-headline font-bold text-xs uppercase tracking-wider text-army-green-800 flex items-center gap-1.5">
-                    <Activity className="h-4 w-4 text-army-gold animate-pulse" />
-                    Tactical Operations Log
-                  </h3>
-                  <span className="flex h-2 w-2 relative">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500" />
-                  </span>
-                </div>
-
-                <div className="p-4 max-h-[640px] overflow-y-auto space-y-4 custom-scrollbar">
-                  {tacticalEvents.length > 0 ? (
-                    tacticalEvents.map((evt) => (
-                      <div key={evt.id} className="text-[10px] font-mono border-b pb-3 last:border-0 last:pb-0">
-                        <div className="flex justify-between items-center mb-1 flex-wrap gap-1">
-                          <span className={`px-2 py-0.5 rounded font-black text-[9px] tracking-wide uppercase ${
-                            evt.severity === 'critical' ? 'bg-red-100 text-red-800' :
-                            evt.severity === 'high' ? 'bg-orange-100 text-orange-800' :
-                            evt.severity === 'medium' ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'
-                          }`}>
-                            {evt.severity}
-                          </span>
-                          <span className="text-gray-400 text-[9px]">
-                            {new Date(evt.timestamp).toLocaleTimeString()}
-                          </span>
-                        </div>
-                        <h4 className="font-bold text-army-green-900 uppercase truncate mb-0.5">{evt.title}</h4>
-                        <p className="text-gray-600 text-[10px] leading-normal">{evt.content}</p>
-                      </div>
-                    ))
-                  ) : (
-                    <p className="text-[10px] text-gray-400 italic text-center py-6">
-                      Awaiting live optical-radar sensor triggers…
-                    </p>
-                  )}
-                </div>
-
-              </div>
-
-              {/* Guard Station Info */}
-              <div className="bg-army-green-900 text-white rounded-lg shadow-md p-5 border border-army-gold/30 relative overflow-hidden">
-                <div className="absolute top-0 right-0 p-1 opacity-10">
-                  <Radio className="h-32 w-32 text-army-gold" />
-                </div>
-                <div className="relative z-10 space-y-3">
-                  <h4 className="font-headline font-bold text-xs uppercase text-army-gold tracking-widest flex items-center gap-1">
-                    <Radio className="h-4 w-4 animate-ping" />
-                    Zero Line Protocol
-                  </h4>
-                  <p className="text-[10px] text-army-khaki-200 leading-normal font-mono">
-                    Any person signature identified by the YOLOv8 sensors inside Sector 7G Zone Alpha is automatically escalated to high priority and dispatches SMTP critical alerts.
-                  </p>
-                  <div className="border-t border-army-gold/25 pt-2.5 flex justify-between items-center text-[9px] text-army-gold font-mono">
-                    <span>SECURITY DIVISION 4</span>
-                    <span>ONLINE</span>
+            {sortedIncidents.length > 0 && (
+              <div className="flex items-center justify-between border-t border-line px-4 py-2.5 text-xs text-ink-muted">
+                <span className="num">
+                  {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, sortedIncidents.length)} of {sortedIncidents.length}
+                </span>
+                {totalPages > 1 && (
+                  <div className="flex gap-1">
+                    <button className="btn btn-secondary h-7 px-2.5 text-xs" disabled={page === 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
+                    <button className="btn btn-secondary h-7 px-2.5 text-xs" disabled={page === totalPages} onClick={() => setPage((p) => p + 1)}>Next</button>
                   </div>
-                </div>
+                )}
               </div>
-
-            </div>
-
-          </div>
-
+            )}
+          </section>
         </div>
       </main>
 
