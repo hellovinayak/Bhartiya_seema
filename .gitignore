@@ -6,3 +6,4 @@ __pycache__
 .vite/
 *.pt
 backend/captured_frames/
+backend/alerts.db

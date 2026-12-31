@@ -11,8 +11,12 @@ from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
 
+def _csv(name: str, default: str) -> list[str]:
+    return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
+
+
 class Config:
-    # ── Supabase ──────────────────────────────────────────────────────────────
+    # ── Supabase (optional mirror of the local alert store) ───────────────────
     SUPABASE_URL: str  = os.environ.get("VITE_SUPABASE_URL", "")
     # Prefer the privileged service-role key for server-side writes
     SUPABASE_KEY: str  = (
@@ -25,24 +29,39 @@ class Config:
     SMTP_PORT:     int = int(os.environ.get("SMTP_PORT", "587"))
     EMAIL_USER:    str = os.environ.get("EMAIL_USER",    "")
     EMAIL_PASS:    str = os.environ.get("EMAIL_PASS",    "")
-    ADMIN_EMAIL:   str = os.environ.get("ADMIN_EMAIL",   "sidd902003@gmail.com")
+    ADMIN_EMAIL:   str = os.environ.get("ADMIN_EMAIL",   "")
 
     # ── Admin auth ────────────────────────────────────────────────────────────
+    # Generate the hash with:  python backend/hash_password.py
     ADMIN_USERNAME:      str = os.environ.get("ADMIN_USERNAME", "admin")
     ADMIN_PASSWORD_HASH: str = os.environ.get("ADMIN_PASSWORD_HASH", "")
+    TOKEN_TTL_HOURS:     int = int(os.environ.get("TOKEN_TTL_HOURS", "8"))
 
     # ── CORS ──────────────────────────────────────────────────────────────────
-    ALLOWED_ORIGINS: list[str] = os.environ.get(
+    ALLOWED_ORIGINS: list[str] = _csv(
         "ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
-    ).split(",")
+    )
 
     # ── Detection ─────────────────────────────────────────────────────────────
     MIN_CONFIDENCE:        float = float(os.environ.get("MIN_CONFIDENCE", "0.40"))
     ALERT_COOLDOWN_SECS:   int   = int(os.environ.get("ALERT_COOLDOWN_SECS", "60"))
     YOLO_MODEL:            str   = os.environ.get("YOLO_MODEL", "yolov8n.pt")
+    # Classes that raise an alert (email + stored record). Other detections are
+    # still drawn and counted, but do not alert.
+    ALERT_CLASSES: list[str] = _csv(
+        "ALERT_CLASSES", "person,car,truck,motorcycle,bus"
+    )
+    MAX_UPLOAD_MB:         float = float(os.environ.get("MAX_UPLOAD_MB", "5"))
 
-    # ── Paths ─────────────────────────────────────────────────────────────────
+    # ── Storage ───────────────────────────────────────────────────────────────
     FRAMES_DIR: str = os.path.join(os.path.dirname(__file__), "captured_frames")
+    FRAME_RETENTION_DAYS: int = int(os.environ.get("FRAME_RETENTION_DAYS", "7"))
+    DB_PATH: str = os.environ.get(
+        "ALERTS_DB_PATH", os.path.join(os.path.dirname(__file__), "alerts.db")
+    )
+
+    # ── Time zone used in emails ──────────────────────────────────────────────
+    TIMEZONE: str = os.environ.get("TIMEZONE", "Asia/Kolkata")
 
 
 cfg = Config()

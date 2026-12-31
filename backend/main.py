@@ -7,35 +7,77 @@ from __future__ import annotations
 # ─────────────────────────────────────────────────
 #   GET  /health           — liveness probe
 #   GET  /stats            — session-level detection counters
-#   GET  /alerts           — paginated alert history (Supabase)
-#   GET  /frames/{name}    — serve a captured alert frame as JPEG
+#   GET  /alerts           — recent alert history
+#   GET  /frames/{name}    — captured alert frame (JPEG)
 #   POST /detect           — submit a video frame for YOLOv8 detection
 #   POST /reports          — manual tactical report + email dispatch
-#   POST /start-detection  — signal the frontend that a session started
-#   POST /login            — admin authentication
+#   POST /start-detection  — reset per-session counters
+#   POST /login            — admin authentication → bearer token
+#   POST /logout           — revoke the admin token            (admin)
+#   GET  /settings         — model / threshold / alert classes
+#   POST /settings         — change model / threshold / classes (admin)
+#   WS   /ws               — live detection + alert broadcast
 # ──────────────────────────────────────────────────────────────────────────────
 import asyncio
-import hashlib
 import os
-import secrets
-from datetime import datetime, timedelta
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (
+    Depends, FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect,
+)
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
+import auth
 from config import cfg
 from database import alert_db
-from detector import ObjectDetector
+from detector import AVAILABLE_MODELS, ObjectDetector
 from email_service import EmailService
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ── Singletons ─────────────────────────────────────────────────────────────────
+try:
+    detector: Optional[ObjectDetector] = ObjectDetector()
+except Exception as exc:
+    print(f"❌ Failed to load YOLOv8 model: {exc}")
+    detector = None
+
+email_svc = EmailService()
+
+
+async def _frame_janitor() -> None:
+    """Delete old captured frames at startup and then every 6 hours."""
+    while True:
+        removed = await run_in_threadpool(ObjectDetector.cleanup_old_frames, cfg.FRAME_RETENTION_DAYS)
+        if removed:
+            print(f"🧹 Removed {removed} frames older than {cfg.FRAME_RETENTION_DAYS} days")
+        await asyncio.sleep(6 * 3600)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if not auth.login_configured():
+        print("⚠️  ADMIN_PASSWORD_HASH is not set — admin login is disabled. "
+              "Run: python backend/hash_password.py")
+    task = asyncio.create_task(_frame_janitor())
+    yield
+    task.cancel()
+
 
 # ── App setup ─────────────────────────────────────────────────────────────────
 app = FastAPI(
     title="Bhartiya Seema AI Engine",
     description="Real-time YOLOv8 border surveillance backend",
-    version="3.0.0",
+    version="3.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -46,126 +88,106 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Serve captured frames as static files at /frames/<filename>
-app.mount(
-    "/frames",
-    StaticFiles(directory=cfg.FRAMES_DIR),
-    name="frames",
-)
+app.mount("/frames", StaticFiles(directory=cfg.FRAMES_DIR), name="frames")
 
-# ── Active WebSocket Connections Pool ──────────────────────────────────────────
-active_connections: list[WebSocket] = []
 
-async def broadcast_detection(event_data: dict):
-    """Send detection coordinate events to all connected clients."""
+# ── WebSocket connection pool ─────────────────────────────────────────────────
+active_connections: set[WebSocket] = set()
+
+
+async def broadcast(event: dict) -> None:
     for connection in list(active_connections):
         try:
-            await connection.send_json(event_data)
+            await connection.send_json(event)
         except Exception:
-            try:
-                active_connections.remove(connection)
-            except ValueError:
-                pass
+            active_connections.discard(connection)
 
-# ── Singletons ─────────────────────────────────────────────────────────────────
-try:
-    detector = ObjectDetector()
-    MODEL_OK = True
-except Exception as exc:
-    print(f"❌ Failed to load YOLOv8 model: {exc}")
-    detector = None  # type: ignore[assignment]
-    MODEL_OK = False
-
-email_svc = EmailService()
 
 # ── Session state ──────────────────────────────────────────────────────────────
 session_stats: dict = {
     "total_people":   0,
     "total_vehicles": 0,
     "total_alerts":   0,
-    "start_time":     datetime.utcnow().isoformat(),
+    "start_time":     _now().isoformat(),
 }
+VEHICLE_CLASSES = ("car", "truck", "bus", "motorcycle")
 
-# Cooldown tracking: maps detected class → last alert timestamp
+# Cooldown tracking: detected class → last alert time
 _last_alert_time: dict[str, datetime] = {}
 
-# Simple in-memory token store  { token: expiry }
-_tokens: dict[str, datetime] = {}
-
-# ── Helper: cooldown guard ─────────────────────────────────────────────────────
 
 def _cooldown_ok(cls_name: str) -> bool:
-    """Return True if enough time has passed since the last alert for this class."""
     last = _last_alert_time.get(cls_name)
-    if last is None:
-        return True
-    return (datetime.utcnow() - last).total_seconds() >= cfg.ALERT_COOLDOWN_SECS
+    return last is None or (_now() - last).total_seconds() >= cfg.ALERT_COOLDOWN_SECS
 
 
-def _mark_alerted(cls_name: str) -> None:
-    _last_alert_time[cls_name] = datetime.utcnow()
+def _location(lat: Optional[float], lng: Optional[float]) -> Optional[dict]:
+    if lat is None or lng is None:
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        raise HTTPException(status_code=400, detail="Invalid coordinates.")
+    return {"lat": lat, "lng": lng}
+
+
+async def _send_email_and_record(alert_id: int, cls_name: str, conf: float,
+                                 frame_path: Optional[str], location: Optional[dict]) -> None:
+    sent = await email_svc.send_alert(cls_name, conf, frame_path, location)
+    await run_in_threadpool(alert_db.mark_email_sent, alert_id, sent)
+    await broadcast({"type": "alert_email", "id": alert_id, "email_sent": sent})
+
+
+async def _raise_alert(cls_name: str, conf: float, count: int, frame_path: Optional[str],
+                       location: Optional[dict], source: str) -> dict:
+    record = await run_in_threadpool(
+        alert_db.insert_alert, cls_name, conf, frame_path, location, count, source
+    )
+    session_stats["total_alerts"] += 1
+    await broadcast({"type": "alert", "alert": record})
+    asyncio.create_task(_send_email_and_record(record["id"], cls_name, conf, frame_path, location))
+    return record
 
 
 # ══════════════════════════════════════════════════════════════════════════════
 # ROUTES
 # ══════════════════════════════════════════════════════════════════════════════
 
-# ── WebSockets Broadcast ──────────────────────────────────────────────────────
-
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
-    active_connections.append(websocket)
+    active_connections.add(websocket)
     try:
         while True:
-            # Keep client connection open by receiving any text (e.g. heartbeat)
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        if websocket in active_connections:
-            active_connections.remove(websocket)
-    except Exception:
-        if websocket in active_connections:
-            active_connections.remove(websocket)
+            await websocket.receive_text()   # heartbeat / keep-alive
+    except (WebSocketDisconnect, Exception):
+        active_connections.discard(websocket)
 
-# ── Health ────────────────────────────────────────────────────────────────────
 
 @app.get("/health", tags=["System"])
 async def health():
-    """Lightweight liveness probe used by the frontend to detect the backend."""
     return {
         "status":    "ok",
-        "model":     "loaded" if MODEL_OK else "unavailable",
-        "timestamp": datetime.utcnow().isoformat(),
+        "model":     "loaded" if detector else "unavailable",
+        "email":     "configured" if email_svc.configured else "not configured",
+        "admin_login": "configured" if auth.login_configured() else "not configured",
+        "timestamp": _now().isoformat(),
     }
 
 
-# ── Stats ─────────────────────────────────────────────────────────────────────
-
 @app.get("/stats", tags=["System"])
 async def get_stats():
-    """Return cumulative detection counters for the current server session."""
     return session_stats
 
 
-# ── Start-detection signal ────────────────────────────────────────────────────
-
 @app.post("/start-detection", tags=["Detection"])
 async def start_detection():
-    """
-    Called by the frontend when a monitoring session begins.
-    Resets per-session counters and records the start time.
-    """
+    """Reset per-session counters when a monitoring session begins."""
     session_stats.update({
-        "total_people":   0,
-        "total_vehicles": 0,
-        "total_alerts":   0,
-        "start_time":     datetime.utcnow().isoformat(),
+        "total_people": 0, "total_vehicles": 0, "total_alerts": 0,
+        "start_time": _now().isoformat(),
     })
     _last_alert_time.clear()
     return {"status": "ok", "message": "Detection session started."}
 
-
-# ── Main detection endpoint ───────────────────────────────────────────────────
 
 @app.post("/detect", tags=["Detection"])
 async def detect_objects(
@@ -174,216 +196,168 @@ async def detect_objects(
     lng:  Optional[float] = Query(None, description="Device longitude"),
 ):
     """
-    Accept a JPEG frame from the browser, run YOLOv8 inference, and return:
-    - structured prediction list
-    - per-class counts
-    - whether an alert was triggered
-    - URL of the saved annotated frame (if an alert was triggered)
-
-    Email alerts are dispatched asynchronously with a per-class 60-second
-    cooldown so the inbox is not flooded on repeated detections.
+    Run YOLOv8 on one JPEG/PNG frame. If an alert class is detected and its
+    cooldown has passed, the annotated frame is saved, an alert is stored and
+    broadcast, and an email is sent in the background.
     """
-    if not MODEL_OK or detector is None:
+    if detector is None:
         raise HTTPException(status_code=503, detail="YOLOv8 model not available.")
 
-    image_bytes = await file.read()
-    location    = {"lat": lat, "lng": lng} if (lat and lng) else None
+    max_bytes = int(cfg.MAX_UPLOAD_MB * 1024 * 1024)
+    image_bytes = await file.read(max_bytes + 1)
+    if len(image_bytes) > max_bytes:
+        raise HTTPException(status_code=413, detail=f"Frame larger than {cfg.MAX_UPLOAD_MB} MB.")
 
-    # ── Run detection ──────────────────────────────────────────────────────────
-    result = detector.detect(image_bytes)
+    location = _location(lat, lng)
 
+    # Inference is CPU-heavy: keep it off the event loop
+    result = await run_in_threadpool(detector.detect, image_bytes)
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
 
     counts: dict[str, int]  = result["counts"]
     predictions: list[dict] = result["predictions"]
-    alert_triggered: bool   = result["alert_triggered"]
-    saved_path: str | None  = result["saved_frame_path"]
 
-    # ── Update session stats ───────────────────────────────────────────────────
     session_stats["total_people"]   += counts.get("person", 0)
-    session_stats["total_vehicles"] += sum(
-        counts.get(v, 0) for v in ("car", "truck", "bus", "motorcycle")
-    )
+    session_stats["total_vehicles"] += sum(counts.get(v, 0) for v in VEHICLE_CLASSES)
 
-    # ── Build the frame URL ────────────────────────────────────────────────────
-    frame_url: str | None = None
-    if saved_path:
+    # Which alert classes are due (past cooldown)?
+    due: list[str] = []
+    for p in predictions:
+        cls_name = p["class"]
+        if p["is_alert"] and cls_name not in due and _cooldown_ok(cls_name):
+            due.append(cls_name)
+
+    frame_url: Optional[str] = None
+    alerts: list[dict] = []
+    if due:
+        for cls_name in due:
+            _last_alert_time[cls_name] = _now()
+        saved_path = await run_in_threadpool(ObjectDetector.save_frame, result["annotated"])
         frame_url = f"/frames/{os.path.basename(saved_path)}"
+        for cls_name in due:
+            conf = max(p["score"] for p in predictions if p["class"] == cls_name)
+            alerts.append(await _raise_alert(
+                cls_name, conf, counts.get(cls_name, 1), saved_path, location, "yolo"
+            ))
 
-    # ── Trigger alert pipeline (email + DB) if cooldown allows ────────────────
-    alert_classes = [p["class"] for p in predictions if p.get("is_alert")]
-
-    async def _handle_alerts():
-        for cls_name in dict.fromkeys(alert_classes):   # deduplicate, preserve order
-            if not _cooldown_ok(cls_name):
-                continue
-
-            _mark_alerted(cls_name)
-            conf = next(
-                (p["score"] for p in predictions if p["class"] == cls_name), 0.0
-            )
-
-            session_stats["total_alerts"] += 1
-
-            # Fire email (non-blocking)
-            asyncio.create_task(
-                email_svc.send_alert(cls_name, conf, saved_path, location)
-            )
-
-            # Persist to Supabase
-            alert_db.insert_alert(
-                obj_name=cls_name,
-                confidence=conf,
-                frame_path=saved_path,
-                location=location,
-                email_sent=bool(cfg.EMAIL_USER),
-            )
-
-    if alert_triggered:
-        await _handle_alerts()
-
-    # ── Real-time WebSocket coordinate broadcast ──────────────────────────────
     if predictions and location:
-        event_data = {
+        asyncio.create_task(broadcast({
             "type": "detection",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": _now().isoformat(),
             "location": location,
             "predictions": predictions,
             "counts": counts,
-        }
-        asyncio.create_task(broadcast_detection(event_data))
+        }))
 
     return {
         "status":          "success",
         "counts":          counts,
         "predictions":     predictions,
-        "alert_triggered": alert_triggered,
+        "alert_triggered": result["alert_triggered"],
+        "alert_sent":      bool(alerts),
+        "alerts":          alerts,
         "frame_url":       frame_url,
     }
 
 
-# ── Alert history ─────────────────────────────────────────────────────────────
-
 @app.get("/alerts", tags=["Alerts"])
-async def get_alerts(limit: int = Query(50, le=200)):
-    """Return the most recent `limit` stored alerts from Supabase."""
-    return {"alerts": alert_db.get_alerts(limit=limit)}
+async def get_alerts(limit: int = Query(50, ge=1, le=200)):
+    return {"alerts": await run_in_threadpool(alert_db.get_alerts, limit)}
 
 
-# ── Manual tactical report (from Surveillance page Send-Report button) ────────
+class ReportIn(BaseModel):
+    counts: dict[str, int] = Field(default_factory=dict)
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
 
 @app.post("/reports", tags=["Alerts"])
-async def save_report(report: dict):
-    """
-    Accept a manual tactical report from the frontend.
-    Sends an email summary and stores each detected class as a separate alert.
-    """
-    counts   = report.get("counts", {})
-    location = (
-        {"lat": report["lat"], "lng": report["lng"]}
-        if report.get("lat") and report.get("lng") else None
-    )
+async def save_report(report: ReportIn):
+    """Manual tactical report from the Surveillance page: one alert per class."""
+    location = _location(report.lat, report.lng)
+    counts = {k: v for k, v in report.counts.items() if 0 < v <= 500}
+    if not counts:
+        raise HTTPException(status_code=400, detail="Report has no detections.")
+    if len(counts) > 20:
+        raise HTTPException(status_code=400, detail="Too many classes in one report.")
 
-    for cls_name, count in counts.items():
-        conf = 0.85   # manual reports don't carry per-box confidence
-        alert_db.insert_alert(
-            obj_name=cls_name,
-            confidence=conf,
-            location=location,
-            email_sent=bool(cfg.EMAIL_USER),
+    alerts = [
+        await _raise_alert(cls_name[:40], 0.85, count, None, location, "manual")
+        for cls_name, count in counts.items()
+    ]
+    return {"status": "success", "alerts": alerts}
+
+
+class LoginIn(BaseModel):
+    username: str = ""
+    password: str = ""
+
+
+@app.post("/login", tags=["Auth"])
+async def login(data: LoginIn):
+    if not auth.login_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Admin login is not configured on the server (ADMIN_PASSWORD_HASH).",
         )
-        asyncio.create_task(email_svc.send_alert(cls_name, conf, None, location))
+    ok = await run_in_threadpool(auth.check_credentials, data.username, data.password)
+    if not ok:
+        await asyncio.sleep(0.5)  # slow down guessing
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    return {"status": "success", "role": "admin", "token": auth.issue_token()}
 
+
+@app.post("/logout", tags=["Auth"])
+async def logout(token: str = Depends(auth.require_admin)):
+    auth.revoke_token(token)
     return {"status": "success"}
 
 
-# ── Admin login ───────────────────────────────────────────────────────────────
-
-@app.post("/login", tags=["Auth"])
-async def login(data: dict):
-    """
-    Authenticate an admin user.
-    Credentials are read from environment variables; never hard-coded.
-    Returns a short-lived token on success.
-    """
-    username      = data.get("username", "")
-    password      = data.get("password", "")
-    password_hash = hashlib.sha256(password.encode()).hexdigest()
-
-    # Fallback hash for local development only (admin7G)
-    _dev_hash = hashlib.sha256("admin7G".encode()).hexdigest()
-    stored_hash = cfg.ADMIN_PASSWORD_HASH or _dev_hash
-
-    if username == cfg.ADMIN_USERNAME and password_hash == stored_hash:
-        token = secrets.token_urlsafe(48)
-        _tokens[token] = datetime.utcnow() + timedelta(hours=8)
-        return {"status": "success", "role": "admin", "token": token}
-
-    raise HTTPException(status_code=401, detail="Invalid credentials")
-
-
-# ── AI Detection Configuration ────────────────────────────────────────────────
-
 @app.get("/settings", tags=["System"])
 async def get_settings():
-    """Get the current YOLOv8 model size and confidence threshold."""
-    if not MODEL_OK or detector is None:
+    if detector is None:
         raise HTTPException(status_code=503, detail="YOLOv8 model not available.")
-    
     return {
-        "model_name": detector.model_name,
-        "min_confidence": detector.min_confidence,
+        **detector.settings(),
+        "all_classes": detector.class_names(),
         "available_models": [
             {"id": "yolov8n.pt", "name": "Nano (yolov8n.pt)", "description": "Fastest, lower accuracy, good for weak hardware"},
             {"id": "yolov8s.pt", "name": "Small (yolov8s.pt)", "description": "Great balance of speed and detection accuracy"},
-            {"id": "yolov8m.pt", "name": "Medium (yolov8m.pt)", "description": "High accuracy, moderate resource usage"},
-            {"id": "yolov8l.pt", "name": "Large (yolov8l.pt)", "description": "Excellent accuracy, resource heavy"}
-        ]
+            {"id": "yolov8m.pt", "name": "Medium (yolov8m.pt)", "description": "High accuracy, moderate resource usage (downloads on first use)"},
+            {"id": "yolov8l.pt", "name": "Large (yolov8l.pt)", "description": "Excellent accuracy, resource heavy (downloads on first use)"},
+        ],
     }
 
 
+class SettingsIn(BaseModel):
+    model_config = {"protected_namespaces": ()}
+    model_name: Optional[str] = None
+    min_confidence: Optional[float] = Field(None, ge=0.10, le=0.95)
+    alert_classes: Optional[list[str]] = None
+
+
 @app.post("/settings", tags=["System"])
-async def update_settings(data: dict):
-    """Update the YOLOv8 model and/or confidence threshold dynamically."""
-    if not MODEL_OK or detector is None:
+async def update_settings(data: SettingsIn, _token: str = Depends(auth.require_admin)):
+    if detector is None:
         raise HTTPException(status_code=503, detail="YOLOv8 model not available.")
-    
-    model_name = data.get("model_name")
-    min_confidence = data.get("min_confidence")
-    
-    # Validation
-    if min_confidence is not None:
-        try:
-            min_confidence = float(min_confidence)
-            if not (0.10 <= min_confidence <= 0.95):
-                raise ValueError()
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Confidence threshold must be a float between 0.10 and 0.95")
-            
-    if model_name is not None:
-        allowed_models = ["yolov8n.pt", "yolov8s.pt", "yolov8m.pt", "yolov8l.pt"]
-        if model_name not in allowed_models:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unsupported model. Choose one of: {', '.join(allowed_models)}"
-            )
+    if data.model_name is not None and data.model_name not in AVAILABLE_MODELS:
+        raise HTTPException(
+            status_code=400, detail=f"Unsupported model. Choose one of: {', '.join(AVAILABLE_MODELS)}"
+        )
+    if data.alert_classes is not None:
+        unknown = set(data.alert_classes) - set(detector.class_names())
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown classes: {', '.join(sorted(unknown))}")
 
     try:
-        updated = detector.update_settings(
-            model_name=model_name,
-            min_confidence=min_confidence
+        updated = await run_in_threadpool(
+            detector.update_settings, data.model_name, data.min_confidence, data.alert_classes
         )
-        return {
-            "status": "success",
-            "message": "Settings updated successfully",
-            "settings": updated
-        }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to apply settings: {exc}")
+    return {"status": "success", "message": "Settings updated successfully", "settings": updated}
 
-
-# ── Entry-point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     import uvicorn
