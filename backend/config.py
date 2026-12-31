@@ -55,7 +55,8 @@ class Config:
 
     # ── Storage ───────────────────────────────────────────────────────────────
     FRAMES_DIR: str = os.path.join(os.path.dirname(__file__), "captured_frames")
-    FRAME_RETENTION_DAYS: int = int(os.environ.get("FRAME_RETENTION_DAYS", "7"))
+    # 0 = keep frames forever (default). Set e.g. 7 to auto-delete older frames.
+    FRAME_RETENTION_DAYS: int = int(os.environ.get("FRAME_RETENTION_DAYS", "0"))
     DB_PATH: str = os.environ.get(
         "ALERTS_DB_PATH", os.path.join(os.path.dirname(__file__), "alerts.db")
     )

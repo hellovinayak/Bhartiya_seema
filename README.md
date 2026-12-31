@@ -14,50 +14,68 @@ The **Bhartiya Seema Surveillance System** is a fully integrated, real-time surv
 ## 🛠️ Technology Stack
 
 **Frontend**
-- React, Vite, TypeScript
-- Tailwind CSS (For rapid UI development and modern designs)
-- Supabase Client (For real-time data subscription and authentication)
+- React, Vite, TypeScript, Tailwind CSS
+- Leaflet maps
+- Firebase (optional) for officer accounts and incidents. Without Firebase keys the app runs in **local demo mode**: incidents and officers are kept in the browser.
 
 **Backend / AI**
-- Python
-- YOLOv8 (`yolov8n.pt`) for Computer Vision & Object Detection
-- Supabase (PostgreSQL Database, Real-time Subscriptions, Authentication)
+- Python, FastAPI
+- YOLOv8 (`yolov8n.pt` / `yolov8s.pt`) via Ultralytics
+- SQLite (`backend/alerts.db`) as the alert store; Supabase is an optional mirror
+- Gmail SMTP for email alerts
 
-## 🔄 How the Workflow Operates (Working Flow)
+## 🔄 How It Works
 
-1. **Threat Detection**: The Python backend continuously receives video feeds/images and passes them through the YOLOv8 model.
-2. **Data Ingestion & Routing**: When an object of interest is detected, the backend extracts the object class, confidence level, and timestamp. A geolocation is attached to this event.
-3. **Database Syncing**: The backend pushes this event as an "Incident" directly into the Supabase PostgreSQL database.
-4. **Real-time Alerting**: The React frontend is subscribed to the Supabase database. As soon as a new incident row is inserted, the admin dashboard updates instantly without needing a page refresh.
-5. **Action & Dispatch**: Command center admins viewing the map/dashboard assess the threat, assign field officers, and update the incident status from *Open* to *Resolved*.
+1. **Detection**: the Surveillance page sends camera or video frames to `POST /detect`. YOLOv8 runs in a worker thread, so the server stays responsive.
+2. **Alert decision**: if a class in `ALERT_CLASSES` is detected and its cooldown (`ALERT_COOLDOWN_SECS`, default 60 s) has passed, the backend saves the annotated frame, stores an alert in SQLite, and emails the admin in the background. `email_sent` records whether the email really went out.
+3. **Live updates**: every new alert is pushed over the `/ws` WebSocket. The officer dashboard, alerts list and admin dashboard update instantly, with no page refresh.
+4. **Action**: officers create and dispatch incidents from the dashboard (Firebase or local demo store).
 
-## ⚙️ Setup Instructions
+## 🔐 Security
 
-### Environment Variables
-Ensure you have the `.env` file populated at the root of the project with your Supabase keys:
-```env
-VITE_SUPABASE_URL=your_supabase_url
-VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+- Admin login is checked **only on the server**. The password is stored as a PBKDF2 hash (`ADMIN_PASSWORD_HASH`). Nothing is hard-coded.
+- `POST /settings` (model / threshold / alert classes) requires the admin bearer token. `POST /logout` revokes the token.
+- Uploaded frames are limited by `MAX_UPLOAD_MB` (default 5).
+- Known limits: `GET /alerts`, `GET /frames/*` and `POST /reports` are open to anyone who can reach port 8000, because officer accounts do not exist on the backend yet. Keep the backend on a private network.
+
+## ⚙️ Setup
+
+### 1. Environment
+Copy `.env.example` to `.env` and fill it in. Then create the admin password hash:
+```bash
+venv/bin/python backend/hash_password.py      # prints ADMIN_PASSWORD_HASH=...
 ```
+Paste that line into `.env`.
 
-### 1. Starting the Frontend
+### 2. Backend
+```bash
+python -m venv venv && source venv/bin/activate
+pip install -r backend/requirements.txt
+cd backend && uvicorn main:app --host 127.0.0.1 --port 8000
+```
+Check: `curl localhost:8000/health` reports model, email and admin-login status.
+
+### 3. Frontend
 ```bash
 cd frontend
 npm install
-npm run dev
+npm run dev        # http://localhost:5173
 ```
-*The React application will usually start on `http://localhost:5173`.*
 
-### 2. Starting the Backend (AI Detection)
+### 4. Tests
 ```bash
-cd backend
-# Create a virtual environment (recommended)
-python -m venv venv
-source venv/bin/activate  # On Windows use `venv\Scripts\activate`
-
-# Install dependencies
-pip install -r requirements.txt # (Ensure ultralytics/yolo dependencies are installed)
-
-# Run the detection engine
-python main.py
+venv/bin/python -m pip install pytest
+venv/bin/python -m pytest backend/tests -q
+cd frontend && npx tsc -b --noEmit && npm run lint
 ```
+
+## 🎛️ Useful settings (`.env`)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ALERT_CLASSES` | `person,car,truck,motorcycle,bus` | COCO classes that raise alerts |
+| `ALERT_COOLDOWN_SECS` | `60` | Minimum gap between alerts for the same class |
+| `MIN_CONFIDENCE` | `0.40` | Detection threshold |
+| `FRAME_RETENTION_DAYS` | `0` | Auto-delete captured frames older than N days (0 = keep forever) |
+| `MAX_UPLOAD_MB` | `5` | Largest frame accepted |
+| `TIMEZONE` | `Asia/Kolkata` | Time zone used in alert emails |

@@ -36,6 +36,8 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
   const [selectedOfficerId, setSelectedOfficerId] = useState<string>('');
   const [customComment, setCustomComment] = useState<string>('');
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Animation clock lives in a ref so the draw loop doesn't re-render every frame
+  const playbackRef = useRef<number>(12);
 
 
   // 2. Interactive ByteTrack Optical-Thermal Playback Simulation (Canvas)
@@ -49,6 +51,7 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
     let targetX = canvas.width / 2;
     let targetY = canvas.height / 2;
     let angle = 0;
+    let frame = 0;
 
     const draw = () => {
       // Clear canvas
@@ -71,9 +74,12 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
 
       // target pathing movement based on timeline playback
       if (isPlaying) {
-        setPlaybackTime(t => (t >= 30 ? 0 : t + 0.04));
+        playbackRef.current = playbackRef.current >= 30 ? 0 : playbackRef.current + 0.04;
+        // Sync the slider a few times per second, not every frame
+        if (++frame % 10 === 0) setPlaybackTime(playbackRef.current);
       }
-      
+      const playbackTime = playbackRef.current;
+
       angle = (playbackTime / 30) * Math.PI * 2;
       targetX = canvas.width / 2 + Math.sin(angle * 1.5) * 80;
       targetY = canvas.height / 2 + Math.cos(angle) * 50;
@@ -148,7 +154,7 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
 
     draw();
     return () => cancelAnimationFrame(animationId);
-  }, [isPlaying, playbackTime, thermalMode, incident]);
+  }, [isPlaying, thermalMode, incident]);
 
   // 3. Zero-Tolerance perimeter assessment (Zone Alpha checks)
   const isZeroToleranceBreach = useMemo(() => {
@@ -336,7 +342,8 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
                   step="0.1"
                   value={playbackTime}
                   onChange={(e) => {
-                    setPlaybackTime(Number(e.target.value));
+                    playbackRef.current = Number(e.target.value);
+                    setPlaybackTime(playbackRef.current);
                     setIsPlaying(false);
                   }}
                   className="w-full accent-army-green-700 cursor-pointer h-1 roundedbg-gray-300"
@@ -465,7 +472,7 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
                   <span className="font-black text-blue-800">2. SECURE EMAIL ALERT DISPATCHED</span>
                   <span className="text-gray-400 text-[9px]">{format(new Date(incident.reportedAt), 'PPp')}</span>
                 </div>
-                <p className="text-gray-600">Automated secure SMTP payload dispatched to <strong>sidd902003@gmail.com</strong> with camera coordinate frames attached.</p>
+                <p className="text-gray-600">Automated secure SMTP payload dispatched to <strong>the command admin email</strong> with camera coordinate frames attached.</p>
               </div>
 
               {/* 3rd event: updates or commander logs */}
@@ -669,7 +676,7 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
             </div>
             <div>
               <strong>[{format(new Date(incident.reportedAt), 'HH:mm:ss')}] &bull; SMTP ALERT</strong>
-              <div>Breach notification dispatched automatically to sidd902003@gmail.com with target vector captures.</div>
+              <div>Breach notification dispatched automatically to the command admin email with target vector captures.</div>
             </div>
             {incident.updates.map(up => (
               <div key={up.id}>

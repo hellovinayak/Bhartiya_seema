@@ -708,7 +708,7 @@ const SurveillancePage: React.FC = () => {
                   </h4>
                   <p className="text-xs text-army-red-700 mt-1 leading-normal">
                     AI-confirmed breaches trigger automatic email alerts to{' '}
-                    <span className="font-bold">sidd902003@gmail.com</span> with a captured frame.
+                    <span className="font-bold">the command admin email</span> with a captured frame.
                     60-second cooldown per object class.
                   </p>
                 </div>

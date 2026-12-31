@@ -85,7 +85,7 @@ const DashboardPage: React.FC = () => {
           const latest = alertsData.alerts?.[0];
           if (latest) {
             setLatestObject(latest.detected_class || 'N/A');
-            setLatestConf(Math.round(latest.confidence * 100));
+            setLatestConf(Math.round(latest.confidence)); // backend stores 0-100
           }
         }
       } catch {
