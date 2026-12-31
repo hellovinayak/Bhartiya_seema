@@ -10,6 +10,7 @@ import { BorderIncident, User } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAlerts } from '../../contexts/AlertContext';
 import { useMapTiles } from '../../lib/googleTiles';
+import { frameSrc } from '../../lib/backend';
 import { SeverityBadge, StatusBadge, timeAgo } from '../ui';
 
 interface IncidentDetailProps {
@@ -172,7 +173,7 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
             <div className="panel-header"><h2 className="panel-title">Evidence</h2></div>
             {image ? (
               <figure>
-                <img src={image.url} alt={image.caption ?? 'Captured frame'} className="max-h-[460px] w-full bg-black object-contain" />
+                <img src={image.url.startsWith('/frames/') ? frameSrc(image.url) : image.url} alt={image.caption ?? 'Captured frame'} className="max-h-[460px] w-full bg-black object-contain" />
                 <figcaption className="px-4 py-2 text-xs text-ink-muted">
                   {image.caption ?? 'Captured frame'} · {format(new Date(image.timestamp), 'dd MMM yyyy, HH:mm:ss')}
                 </figcaption>

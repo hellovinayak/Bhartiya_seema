@@ -57,7 +57,7 @@ const AlertsPage: React.FC = () => {
         objectType: (cls.charAt(0).toUpperCase() + cls.slice(1)) as DetectionLabel,
         reportedAt: alert.timestamp,
         alertId: alert.id,
-        media: alert.frameUrl ? [{ id: `m_${alert.id}`, type: 'image', url: frameSrc(alert.frameUrl), timestamp: alert.timestamp }] : [],
+        media: alert.frameUrl ? [{ id: `m_${alert.id}`, type: 'image', url: alert.frameUrl, timestamp: alert.timestamp }] : [],
         updates: [],
       });
       markAsRead(alert.id);

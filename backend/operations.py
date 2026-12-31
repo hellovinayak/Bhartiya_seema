@@ -9,6 +9,7 @@ from __future__ import annotations
 # with a few indexed columns. Only known fields are accepted.
 # ──────────────────────────────────────────────────────────────────────────────
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -71,6 +72,26 @@ def _location(value: Any) -> Optional[dict]:
     return {"lat": lat, "lng": lng}
 
 
+_TOKEN_PARAM = re.compile(r"([?&])token=[^&#]*&?")
+
+
+def _strip_token(url: str) -> str:
+    """Never store session tokens inside saved links."""
+    cleaned = _TOKEN_PARAM.sub(lambda m: m.group(1), url)
+    return cleaned.rstrip("?&")
+
+
+def _clean_media(items: list) -> list:
+    out = []
+    for item in items[:20]:
+        if isinstance(item, dict) and isinstance(item.get("url"), str):
+            url = _strip_token(item["url"])
+            # keep only our own frame path for backend frames
+            match = re.search(r"/frames/[\w.-]+\.jpg", url)
+            out.append({**item, "url": match.group(0) if match else url})
+    return out
+
+
 def clean_incident(data: dict, partial: bool) -> dict:
     """Keep known fields and check the important ones."""
     doc = {k: v for k, v in data.items() if k in INCIDENT_FIELDS}
@@ -92,8 +113,10 @@ def clean_incident(data: dict, partial: bool) -> dict:
     if "updates" in doc:
         if not isinstance(doc["updates"], list) or len(doc["updates"]) > MAX_UPDATES:
             raise IncidentError("updates must be a list.")
-    if "media" in doc and not isinstance(doc["media"], list):
-        raise IncidentError("media must be a list.")
+    if "media" in doc:
+        if not isinstance(doc["media"], list):
+            raise IncidentError("media must be a list.")
+        doc["media"] = _clean_media(doc["media"])
     if len(json.dumps(doc)) > MAX_DOC_BYTES:
         raise IncidentError("Incident is too large.")
     return doc
@@ -106,6 +129,11 @@ class OperationsStore:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(_SCHEMA)
+            # Remove session tokens saved in media links by older versions
+            for row in self._conn.execute("SELECT id, data FROM incidents WHERE data LIKE '%token=%'").fetchall():
+                doc = json.loads(row["data"])
+                doc["media"] = _clean_media(doc.get("media") or [])
+                self._conn.execute("UPDATE incidents SET data = ? WHERE id = ?", (json.dumps(doc), row["id"]))
             self._conn.commit()
 
     # Incidents -----------------------------------------------------------------

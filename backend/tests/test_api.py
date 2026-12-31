@@ -259,9 +259,11 @@ def test_incident_crud_and_live_broadcast():
     with client.websocket_connect(f"/ws?token={token}") as ws:
         r = client.post("/incidents", headers=h, json={
             "title": "Fence cut", "severity": "high", "location": {"lat": 32.9, "lng": 75.1}, "evil": "ignored",
+            "media": [{"id": "m1", "type": "image", "url": "http://127.0.0.1:8000/frames/alert_1.jpg?token=SECRET", "timestamp": "t"}],
         })
         assert r.status_code == 200
         incident = r.json()["incident"]
+        assert incident["media"][0]["url"] == "/frames/alert_1.jpg"  # token never stored
         assert incident["reportedBy"].startswith("u") and "evil" not in incident
         event = ws.receive_json()
         assert event["type"] == "incident" and event["incident"]["id"] == incident["id"]

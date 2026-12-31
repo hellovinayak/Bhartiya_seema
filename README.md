@@ -12,6 +12,30 @@ The **Bhartiya Seema Surveillance System** is a fully integrated, real-time surv
 - **Maps**: Road, Satellite, Terrain and Dark views from free sources with no key (OpenStreetMap, OSM Humanitarian, Esri imagery/topo/dark, OpenTopoMap), plus Google Maps when `VITE_GOOGLE_MAPS_API_KEY` is set. Pick the source from the map's dropdown; the choice is remembered.
 - **Night-vision surveillance view** and CSV export.
 
+## 📸 Screenshots
+
+> Demo data: sample officers and the public Ultralytics test images.
+
+| Sign in | Overview |
+|---|---|
+| ![Sign in](docs/screenshots/01-login.png) | ![Overview](docs/screenshots/02-dashboard.png) |
+
+| Surveillance (night vision + tracking) | Alerts |
+|---|---|
+| ![Surveillance](docs/screenshots/07-surveillance.png) | ![Alerts](docs/screenshots/03-alerts.png) |
+
+| Incidents | Incident detail |
+|---|---|
+| ![Incidents](docs/screenshots/04-incidents.png) | ![Incident detail](docs/screenshots/05-incident-detail.png) |
+
+| Map (free terrain map) | Profile |
+|---|---|
+| ![Map](docs/screenshots/06-map.png) | ![Profile](docs/screenshots/09-profile.png) |
+
+| Command (admin) | Users (admin approval) |
+|---|---|
+| ![Command](docs/screenshots/10-admin-dashboard.png) | ![Users](docs/screenshots/11-admin-users.png) |
+
 ## 🛠️ Technology Stack
 
 **Frontend**
