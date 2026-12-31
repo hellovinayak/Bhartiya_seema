@@ -339,7 +339,7 @@ const MapView: React.FC<MapViewProps> = ({
   }, [gpsState.status]);
 
   return (
-    <div className="h-[68vh] min-h-[460px] border rounded-lg overflow-hidden shadow-md bg-slate-900 border-slate-800 relative">
+    <div className="h-[68vh] min-h-[460px] border rounded-lg overflow-hidden shadow-md bg-slate-900 border-slate-800 relative isolate">
       
       {/* Map layer control */}
       <div className="absolute top-3 right-3 z-[1000] bg-slate-950/80 backdrop-blur border border-slate-800 p-1.5 rounded-lg flex items-center gap-1 shadow-lg">

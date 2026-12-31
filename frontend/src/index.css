@@ -340,3 +340,10 @@
   100% { top: 100%; opacity: 0.8; }
 }
 
+
+/* Keep Leaflet's internal z-indexes (400–1000) inside each map so maps never
+   draw over the sticky header or dropdowns. */
+.leaflet-container {
+  isolation: isolate;
+  z-index: 0;
+}

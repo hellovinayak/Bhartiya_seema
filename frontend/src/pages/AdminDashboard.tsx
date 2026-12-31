@@ -9,6 +9,8 @@ import {
   Download,
   FileText,
   LogOut,
+  MailCheck,
+  MailX,
   MapPin,
   MessageSquare,
   Radio,
@@ -28,6 +30,109 @@ type AdminReport = {
   timestamp: string;
   location: string;
   counts: Record<string, number>;
+  cls: string;
+  count: number;
+  confidence?: number;
+  source: 'yolo' | 'manual';
+  severity: string;
+  frameUrl?: string;
+  emailSent?: boolean;
+};
+
+type StreamFilter = 'all' | 'people' | 'vehicles' | 'manual';
+
+const VEHICLE_CLASSES = ['car', 'truck', 'motorcycle', 'bus', 'bicycle', 'vehicle'];
+
+const STREAM_FILTERS: { id: StreamFilter; label: string; match: (r: AdminReport) => boolean }[] = [
+  { id: 'all', label: 'All', match: () => true },
+  { id: 'people', label: 'People', match: (r) => r.cls === 'person' },
+  { id: 'vehicles', label: 'Vehicles', match: (r) => VEHICLE_CLASSES.includes(r.cls) },
+  { id: 'manual', label: 'Manual', match: (r) => r.source === 'manual' },
+];
+
+const SEVERITY_STYLES: Record<string, { tile: string; badge: string; bar: string }> = {
+  critical: { tile: 'bg-red-600 text-white', badge: 'bg-red-50 text-red-700 border-red-200', bar: 'bg-red-500' },
+  high: { tile: 'bg-orange-500 text-white', badge: 'bg-orange-50 text-orange-700 border-orange-200', bar: 'bg-orange-500' },
+  medium: { tile: 'bg-amber-400 text-army-green-950', badge: 'bg-amber-50 text-amber-700 border-amber-200', bar: 'bg-amber-400' },
+  low: { tile: 'bg-army-green-600 text-white', badge: 'bg-green-50 text-green-700 border-green-200', bar: 'bg-army-green-600' },
+};
+
+const ClassIcon: React.FC<{ cls: string; className?: string }> = ({ cls, className }) => {
+  if (cls === 'person') return <Users className={className} />;
+  if (VEHICLE_CLASSES.includes(cls)) return <Truck className={className} />;
+  return <AlertOctagon className={className} />;
+};
+
+const DispatchRow: React.FC<{ report: AdminReport; onOpenFrame: (url: string) => void }> = ({ report, onOpenFrame }) => {
+  const style = SEVERITY_STYLES[report.severity] || SEVERITY_STYLES.high;
+  const frameSrc = report.frameUrl ? backendUrl(report.frameUrl) : null;
+  const confidence = report.confidence != null ? Math.round(report.confidence) : null;
+
+  return (
+    <li className="group grid grid-cols-[auto,1fr] sm:grid-cols-[auto,1fr,auto] items-center gap-4 rounded-xl border border-gray-200 bg-white p-3 pr-4 transition hover:border-army-green-300 hover:shadow-md">
+      <div className={`relative flex h-14 w-14 flex-col items-center justify-center rounded-lg ${style.tile}`}>
+        <ClassIcon cls={report.cls} className="h-6 w-6" />
+        <span className="absolute -top-2 -right-2 min-w-[1.5rem] rounded-full bg-army-green-950 px-1.5 py-0.5 text-center text-[11px] font-black text-army-gold tabular-nums ring-2 ring-white">
+          {report.count}
+        </span>
+      </div>
+
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-headline text-base font-black uppercase tracking-wide text-army-green-900">
+            {report.cls}
+          </p>
+          <span className={`rounded border px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest ${style.badge}`}>
+            {report.severity}
+          </span>
+          <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-slate-600">
+            {report.source === 'manual' ? 'Manual report' : 'YOLO'}
+          </span>
+        </div>
+
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600">
+          <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+            <Clock className="h-3.5 w-3.5 text-army-gold" />
+            {formatTimestamp(report.timestamp)}
+          </span>
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-army-gold" />
+            <span className="truncate">{report.location}</span>
+          </span>
+          {report.emailSent !== undefined && (
+            <span className={`inline-flex items-center gap-1 ${report.emailSent ? 'text-green-700' : 'text-gray-400'}`}>
+              {report.emailSent ? <MailCheck className="h-3.5 w-3.5" /> : <MailX className="h-3.5 w-3.5" />}
+              {report.emailSent ? 'Email sent' : 'No email'}
+            </span>
+          )}
+        </div>
+
+        {confidence != null && (
+          <div className="mt-2 flex items-center gap-2">
+            <div className="h-1.5 w-full max-w-[220px] overflow-hidden rounded-full bg-gray-100">
+              <div className={`h-full rounded-full ${style.bar}`} style={{ width: `${Math.min(100, confidence)}%` }} />
+            </div>
+            <span className="text-[10px] font-mono font-bold text-gray-500 tabular-nums">{confidence}% conf.</span>
+          </div>
+        )}
+      </div>
+
+      {frameSrc ? (
+        <button
+          type="button"
+          onClick={() => onOpenFrame(frameSrc)}
+          className="col-span-2 sm:col-span-1 overflow-hidden rounded-lg border border-gray-200 bg-slate-900 sm:h-16 sm:w-24 focus:outline-none focus:ring-2 focus:ring-army-gold"
+          title="Open captured frame"
+        >
+          <img src={frameSrc} alt={`Captured frame: ${report.cls}`} loading="lazy" className="h-28 w-full object-cover sm:h-full transition group-hover:scale-105" />
+        </button>
+      ) : (
+        <div className="hidden sm:flex h-16 w-24 items-center justify-center rounded-lg border border-dashed border-gray-200 text-[9px] font-mono uppercase text-gray-400">
+          No frame
+        </div>
+      )}
+    </li>
+  );
 };
 
 type TimelineUpdate = {
@@ -77,6 +182,8 @@ const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { alerts, clearAlerts } = useAlerts();
   const [locationNames, setLocationNames] = useState<Record<string, string>>({});
+  const [streamFilter, setStreamFilter] = useState<StreamFilter>('all');
+  const [openFrame, setOpenFrame] = useState<string | null>(null);
 
   const stats = useMemo(() => {
     let people = 0;
@@ -105,6 +212,13 @@ const AdminDashboard: React.FC = () => {
       counts: {
         [alert.detected_class || 'unknown']: alert.detected_count || 1,
       },
+      cls: (alert.detected_class || 'unknown').toLowerCase(),
+      count: alert.detected_count || 1,
+      confidence: alert.confidence,
+      source: alert.source === 'manual' ? 'manual' : 'yolo',
+      severity: alert.severity || 'high',
+      frameUrl: alert.frameUrl,
+      emailSent: alert.emailSent,
     }));
   }, [alerts, locationNames]);
 
@@ -189,6 +303,16 @@ const AdminDashboard: React.FC = () => {
   };
 
   const totalSignatures = stats.total_people + stats.total_vehicles;
+  const visibleReports = reports.filter(
+    (STREAM_FILTERS.find((filter) => filter.id === streamFilter) ?? STREAM_FILTERS[0]).match,
+  );
+
+  useEffect(() => {
+    if (!openFrame) return;
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setOpenFrame(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openFrame]);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -282,42 +406,42 @@ const AdminDashboard: React.FC = () => {
                 </span>
               </div>
 
-              <div className="p-5">
-                {reports.length > 0 ? (
-                  <div className="space-y-3">
-                    {reports.map((report) => (
-                      <div
-                        key={report.id}
-                        className="rounded-lg border border-gray-200 bg-army-khaki-50 p-4 transition hover:shadow-md hover:border-army-green-300"
-                      >
-                        <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
-                          <div className="min-w-0">
-                            <div className="inline-flex items-center rounded-md bg-army-green-900 px-3 py-1 text-[10px] font-mono font-bold text-army-gold">
-                              <Clock className="h-3.5 w-3.5 mr-1.5" />
-                              {formatTimestamp(report.timestamp)}
-                            </div>
-                            <p className="mt-3 text-sm font-bold text-army-green-900 flex items-center gap-1.5">
-                              <MapPin className="h-4 w-4 text-army-gold flex-shrink-0" />
-                              <span className="truncate">{report.location}</span>
-                            </p>
-                          </div>
+              <div className="px-5 pt-4 flex flex-wrap gap-2" role="tablist" aria-label="Filter dispatch stream">
+                {STREAM_FILTERS.map((filter) => {
+                  const count = reports.filter(filter.match).length;
+                  const active = streamFilter === filter.id;
+                  return (
+                    <button
+                      key={filter.id}
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setStreamFilter(filter.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition ${
+                        active
+                          ? 'border-army-green-800 bg-army-green-800 text-army-gold'
+                          : 'border-gray-200 bg-white text-gray-600 hover:border-army-green-300'
+                      }`}
+                    >
+                      {filter.label}
+                      <span className={`rounded-full px-1.5 text-[10px] tabular-nums ${active ? 'bg-army-gold/20' : 'bg-gray-100'}`}>{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 md:min-w-[220px]">
-                            {Object.entries(report.counts).map(([cls, count]) => (
-                              <div key={cls} className="rounded-md bg-white border border-gray-200 p-3">
-                                <p className="text-[10px] text-gray-400 uppercase tracking-widest font-black">{cls}</p>
-                                <p className="text-2xl font-headline font-black text-army-green-900">{count}</p>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
+              <div className="p-5">
+                {visibleReports.length > 0 ? (
+                  <ul className="space-y-3 max-h-[640px] overflow-y-auto pr-1 custom-scrollbar">
+                    {visibleReports.map((report) => (
+                      <DispatchRow key={report.id} report={report} onOpenFrame={setOpenFrame} />
                     ))}
-                  </div>
+                  </ul>
                 ) : (
                   <div className="min-h-[280px] flex flex-col items-center justify-center text-center text-gray-500">
                     <FileText className="h-12 w-12 text-army-green-200 mb-3" />
-                    <p className="text-sm font-bold text-army-green-900">No live surveillance records yet</p>
+                    <p className="text-sm font-bold text-army-green-900">
+                      {reports.length ? 'No records match this filter' : 'No live surveillance records yet'}
+                    </p>
                     <p className="text-xs mt-1 max-w-md">
                       Admin reports appear here only after YOLO/camera detections create real alerts.
                     </p>
@@ -423,6 +547,21 @@ const AdminDashboard: React.FC = () => {
           </div>
         </div>
       </main>
+
+      {openFrame && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Captured frame"
+          className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setOpenFrame(null)}
+        >
+          <img src={openFrame} alt="Captured alert frame" className="max-h-[85vh] max-w-full rounded-lg shadow-2xl" />
+          <button className="absolute top-4 right-4 rounded-full bg-white/10 px-3 py-1 text-sm font-bold text-white hover:bg-white/20">
+            Close ✕
+          </button>
+        </div>
+      )}
 
       <Footer />
     </div>
