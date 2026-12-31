@@ -3,49 +3,44 @@ import { useNavigate } from 'react-router-dom';
 import { Shield, Lock, User, ArrowRight, ArrowLeft } from 'lucide-react';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
-import { useAuth } from '../contexts/AuthContext';
-import { backendUrl } from '../lib/backend';
+import { ADMIN_TOKEN_KEY, backendUrl } from '../lib/backend';
 
 const AdminLoginPage: React.FC = () => {
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
+    const [submitting, setSubmitting] = useState(false);
     const navigate = useNavigate();
-    const { login } = useAuth();
 
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
         setError('');
+        setSubmitting(true);
 
-        // ── Local credential check (always runs first) ───────────────────────
-        const ADMIN_USER = 'admin';
-        const ADMIN_PASS = 'admin7G';
-
-        if (username !== ADMIN_USER || password !== ADMIN_PASS) {
-            setError('Invalid credentials');
-            return;
-        }
-
-        // Credentials correct — grant access immediately
-        sessionStorage.setItem('adminToken', 'local-admin-token');
-
-        // ── Optionally upgrade to a real backend token (fire-and-forget) ─────
+        // Credentials are verified by the backend only; nothing is checked in the browser.
         try {
             const response = await fetch(backendUrl('/login'), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ username, password }),
-                signal: AbortSignal.timeout(2000),
+                signal: AbortSignal.timeout(8000),
             });
-            const data = await response.json();
-            if (data.status === 'success' && data.token) {
-                sessionStorage.setItem('adminToken', data.token);
+            const data = await response.json().catch(() => ({}));
+            if (response.ok && data.token) {
+                sessionStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+                navigate('/admin/dashboard');
+                return;
             }
-        } catch (_) {
-            // Backend offline — local token is fine
+            setError(
+                response.status === 401
+                    ? 'Invalid credentials'
+                    : data.detail || `Login failed (HTTP ${response.status})`,
+            );
+        } catch {
+            setError('Cannot reach the command server. Make sure the backend is running.');
+        } finally {
+            setSubmitting(false);
         }
-
-        navigate('/admin/dashboard');
     };
 
 
@@ -121,9 +116,10 @@ const AdminLoginPage: React.FC = () => {
 
                             <button
                                 type="submit"
-                                className="w-full bg-army-green-700 hover:bg-army-green-800 text-army-gold font-headline font-bold py-4 rounded-lg shadow-lg flex items-center justify-center space-x-2 transition-all transform hover:scale-[1.02] active:scale-[0.98] uppercase tracking-widest"
+                                disabled={submitting}
+                                className="disabled:opacity-60 w-full bg-army-green-700 hover:bg-army-green-800 text-army-gold font-headline font-bold py-4 rounded-lg shadow-lg flex items-center justify-center space-x-2 transition-all transform hover:scale-[1.02] active:scale-[0.98] uppercase tracking-widest"
                             >
-                                <span>Authenticate Access</span>
+                                <span>{submitting ? 'Verifying…' : 'Authenticate Access'}</span>
                                 <ArrowRight className="h-5 w-5" />
                             </button>
 

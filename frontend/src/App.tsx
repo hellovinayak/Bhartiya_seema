@@ -1,26 +1,32 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { AlertProvider } from './contexts/AlertContext';
 
-// Pages
-import LoginPage from './pages/LoginPage'; // Now AuthPage (combined)
-// SignupPage is merged into LoginPage (AuthPage)
-import DashboardPage from './pages/DashboardPage';
-import IncidentsPage from './pages/IncidentsPage';
-import IncidentDetailPage from './pages/IncidentDetailPage';
-import NewIncidentPage from './pages/NewIncidentPage';
-import MapPage from './pages/MapPage';
-import AlertsPage from './pages/AlertsPage';
-import ProfilePage from './pages/ProfilePage';
-import SurveillancePage from './pages/SurveillancePage';
-import AdminLoginPage from './pages/AdminLoginPage';
-import AdminDashboard from './pages/AdminDashboard';
+// Pages are loaded on demand so the first screen downloads less code
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const IncidentsPage = lazy(() => import('./pages/IncidentsPage'));
+const IncidentDetailPage = lazy(() => import('./pages/IncidentDetailPage'));
+const NewIncidentPage = lazy(() => import('./pages/NewIncidentPage'));
+const MapPage = lazy(() => import('./pages/MapPage'));
+const AlertsPage = lazy(() => import('./pages/AlertsPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const SurveillancePage = lazy(() => import('./pages/SurveillancePage'));
+const AdminLoginPage = lazy(() => import('./pages/AdminLoginPage'));
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 import ProtectedRoute from './routes/ProtectedRoute';
+import { getAdminToken } from './lib/backend';
+
+const PageFallback = () => (
+  <div className="min-h-screen bg-army-green-900 flex items-center justify-center text-army-khaki-100 font-headline uppercase tracking-widest">
+    Loading…
+  </div>
+);
 
 // Admin route guard — uses sessionStorage token, independent of Supabase auth
 const AdminRoute = ({ children }: { children: React.ReactNode }) => {
-  const token = sessionStorage.getItem('adminToken');
+  const token = getAdminToken();
   if (!token) return <Navigate to="/admin/login" replace />;
   return <>{children}</>;
 };
@@ -30,6 +36,7 @@ function App() {
     <AuthProvider>
       <AlertProvider>
         <Router>
+          <Suspense fallback={<PageFallback />}>
           <Routes>
             {/* Public Routes */}
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -51,6 +58,7 @@ function App() {
             {/* Fallback Route */}
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
+          </Suspense>
         </Router>
       </AlertProvider>
     </AuthProvider>

@@ -21,7 +21,7 @@ const IncidentCard: React.FC<IncidentCardProps> = ({ incident }) => {
       case 'patrol-dispatched':
         return <span className="bg-rose-100 text-rose-800 text-xs font-bold px-2.5 py-0.5 rounded animate-pulse">PATROL DISPATCHED</span>;
       // keep for backward compatibility
-      case 'investigating' as any:
+      case 'investigating':
         return <span className="bg-yellow-100 text-yellow-800 text-xs font-semibold px-2.5 py-0.5 rounded">INVESTIGATING</span>;
       case 'resolved':
         return <span className="bg-green-100 text-green-800 text-xs font-semibold px-2.5 py-0.5 rounded">RESOLVED</span>;

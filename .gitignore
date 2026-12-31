@@ -7,3 +7,5 @@ __pycache__
 *.pt
 backend/captured_frames/
 backend/alerts.db
+frontend/dist/
+*.tsbuildinfo

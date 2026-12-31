@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { MapPin, Camera, Video, AlertTriangle, Send } from 'lucide-react';
-import { GeoLocation } from '../../types';
+import { BorderIncident, GeoLocation } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
 
 interface NewIncidentFormProps {
@@ -98,7 +98,7 @@ const NewIncidentForm: React.FC<NewIncidentFormProps> = ({ onSubmit, initialLoca
               id="severity"
               className="form-input"
               value={severity}
-              onChange={(e) => setSeverity(e.target.value as any)}
+              onChange={(e) => setSeverity(e.target.value as BorderIncident['severity'])}
               required
             >
               <option value="low">Low</option>

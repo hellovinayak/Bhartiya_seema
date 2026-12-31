@@ -21,6 +21,7 @@ import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
 import { useAlerts } from '../contexts/AlertContext';
 import type { IncidentUpdate } from '../types';
+import { ADMIN_TOKEN_KEY, adminAuthHeaders, backendUrl } from '../lib/backend';
 
 type AdminReport = {
   id: string;
@@ -181,7 +182,9 @@ const AdminDashboard: React.FC = () => {
   };
 
   const handleLogout = () => {
-    sessionStorage.removeItem('adminToken');
+    // Revoke the token on the server too (best effort)
+    fetch(backendUrl('/logout'), { method: 'POST', headers: adminAuthHeaders() }).catch(() => {});
+    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
     navigate('/admin/login');
   };
 

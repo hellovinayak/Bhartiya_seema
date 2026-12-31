@@ -24,7 +24,7 @@ export interface BorderIncident {
   coordinates?: GeoLocation;
   severity: 'low' | 'medium' | 'high' | 'critical';
   priority?: 'low' | 'medium' | 'high' | 'critical';
-  status: 'reported' | 'under-review' | 'officer-assigned' | 'patrol-dispatched' | 'resolved' | 'false-alarm';
+  status: 'reported' | 'investigating' | 'under-review' | 'officer-assigned' | 'patrol-dispatched' | 'resolved' | 'false-alarm';
   type?: DetectionType;
   objectType?: DetectionLabel;
   zone?: string;
@@ -82,6 +82,8 @@ export interface Alert {
   objectType?: DetectionLabel;
   zone?: string;
   confidence?: number;
+  frameUrl?: string;
+  emailSent?: boolean;
 }
 
 export type DetectionType =

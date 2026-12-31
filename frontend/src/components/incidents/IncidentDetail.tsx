@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { BorderIncident, User, IncidentUpdate } from '../../types';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { BorderIncident, User } from '../../types';
 import { format } from 'date-fns';
 import { 
-  User as UserIcon, Clock, MapPin, Target, CheckCircle2, 
-  AlertOctagon, ShieldAlert, Siren, ShieldCheck, Printer, 
-  Map, Activity, Play, Pause, RefreshCw, Eye, EyeOff
+  Clock, CheckCircle2,
+  ShieldAlert, Siren, Printer,
+  Map, Activity, Play, Pause, Eye, EyeOff, Edit3
 } from 'lucide-react';
 import { mockUsers } from '../../data/mockData';
 import { MapContainer, TileLayer, Marker, Circle } from 'react-leaflet';
@@ -30,7 +30,6 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
   const { user } = useAuth();
   const { officers, updateIncident } = useAlerts();
 
-  const [locationName, setLocationName] = useState<string>('Detecting coordinate signature...');
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [playbackTime, setPlaybackTime] = useState<number>(12); // seconds
   const [thermalMode, setThermalMode] = useState<boolean>(false);
@@ -38,23 +37,6 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
   const [customComment, setCustomComment] = useState<string>('');
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  // 1. Reverse geocoding for sector coordinates using OpenStreetMap Nominatim
-  useEffect(() => {
-    if (incident.location?.lat && incident.location?.lng) {
-      fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${incident.location.lat}&lon=${incident.location.lng}`)
-        .then(res => res.json())
-        .then(data => {
-          if (data && data.address) {
-            const place = data.address.city || data.address.town || data.address.village || data.address.county || "Restricted Terrain";
-            const state = data.address.state || data.address.country || "";
-            setLocationName(`${place}${state ? `, ${state}` : ''}`);
-          } else {
-            setLocationName('Remote Border Sector (Unmapped)');
-          }
-        })
-        .catch(() => setLocationName(`Sector: ${incident.location.lat.toFixed(4)}°N, ${incident.location.lng.toFixed(4)}°E`));
-    }
-  }, [incident.location]);
 
   // 2. Interactive ByteTrack Optical-Thermal Playback Simulation (Canvas)
   useEffect(() => {
@@ -181,8 +163,8 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
     if (!incident.location) return [];
 
     return officers
-      .filter(o => o.role === 'officer' && o.location)
-      .map(o => {
+      .filter((o: User) => o.role === 'officer' && o.location)
+      .map((o: User) => {
         // Calculate Euclidean distance approximation in km
         const dLat = o.location.lat - incident.location!.lat;
         const dLng = o.location.lng - incident.location!.lng;
@@ -528,7 +510,7 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
                 <label className="text-[10px] font-bold text-gray-500 uppercase">Select Available Officer Unit</label>
                 
                 <div className="space-y-2 max-h-56 overflow-y-auto custom-scrollbar">
-                  {nearbyOfficers.map(off => (
+                  {nearbyOfficers.map((off) => (
                     <div 
                       key={off.id}
                       onClick={() => setSelectedOfficerId(off.id)}
@@ -554,7 +536,7 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
                   className="w-full text-xs font-semibold bg-gray-50 border border-gray-300 rounded p-2 focus:ring-1 focus:ring-army-gold focus:border-army-gold text-army-green-900"
                 >
                   <option value="">Choose officer unit...</option>
-                  {nearbyOfficers.map(off => (
+                  {nearbyOfficers.map((off) => (
                     <option key={off.id} value={off.id}>
                       {off.name} ({off.rank}) - {off.distance} km away (ETA: {off.eta}m)
                     </option>

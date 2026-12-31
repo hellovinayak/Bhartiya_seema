@@ -4,17 +4,23 @@ import { User, Mail, Shield, MapPin, Save, Camera } from 'lucide-react';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
 import { useAuth } from '../contexts/AuthContext';
+import type { User as UserProfile } from '../types';
 
 const ProfilePage: React.FC = () => {
   const { user, isAuthenticated } = useAuth();
-  const [saving, setSaving] = useState(false);
-  const [success, setSuccess] = useState(false);
-  
+
   // If not authenticated, redirect to login
   if (!isAuthenticated || !user) {
     return <Navigate to="/login" replace />;
   }
-  
+
+  return <ProfileForm user={user} />;
+};
+
+const ProfileForm: React.FC<{ user: UserProfile }> = ({ user }) => {
+  const [saving, setSaving] = useState(false);
+  const [success, setSuccess] = useState(false);
+
   const [formData, setFormData] = useState({
     name: user.name,
     email: user.email,

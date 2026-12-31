@@ -22,17 +22,6 @@ interface StoredUser {
 }
 
 const fallbackUser = mockUsers.find((user) => user.email.toLowerCase() === 'vinayak.rathod@gmail.com') || mockUsers[1];
-const fallbackAdmin: User = {
-  id: 'admin-command',
-  name: 'Battalion Admin',
-  email: 'admin@bhartiyaseema.local',
-  rank: 'Commandant',
-  unit: 'Battalion Command',
-  role: 'admin',
-  location: { lat: 32.7177, lng: 74.8573 },
-  online: true,
-  lastSeen: new Date().toISOString(),
-};
 
 const readStoredUsers = (): StoredUser[] => {
   try {
@@ -91,15 +80,17 @@ export const watchAuthSession = (callback: (user: User | null) => void) => {
     return () => undefined;
   }
 
-  let unsubscribe = () => undefined;
+  const firebaseAuth = auth;
+  let unsubscribe: () => void = () => undefined;
   let cancelled = false;
 
-  setPersistence(auth, inMemoryPersistence)
-    .then(() => signOut(auth))
+  // Sessions are deliberately not persisted: every page load requires a fresh login.
+  setPersistence(firebaseAuth, inMemoryPersistence)
+    .then(() => signOut(firebaseAuth))
     .catch(() => undefined)
     .finally(() => {
       if (cancelled) return;
-      unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      unsubscribe = onAuthStateChanged(firebaseAuth, async (firebaseUser) => {
         callback(firebaseUser ? await firebaseProfileToUser(firebaseUser) : null);
       });
     });
@@ -112,10 +103,6 @@ export const watchAuthSession = (callback: (user: User | null) => void) => {
 
 export const loginUser = async (email: string, password: string): Promise<User> => {
   const normalizedEmail = email.trim().toLowerCase();
-
-  if ((normalizedEmail === 'admin' || normalizedEmail === fallbackAdmin.email) && password === 'admin7G') {
-    return fallbackAdmin;
-  }
 
   if (isFirebaseConfigured && auth) {
     const credential = await signInWithEmailAndPassword(auth, email.trim(), password);

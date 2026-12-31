@@ -1,9 +1,9 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Activity, AlertTriangle, BarChart3, Bell, Camera, Map as MapIcon,
-  PlayCircle, Radio, Shield, UserPlus, Volume2, VolumeX,
-  Cpu, Globe, Server, CheckCircle2, ChevronRight
+  Activity, AlertTriangle, Bell, Camera, Map as MapIcon,
+  PlayCircle, Radio, Shield, Volume2, VolumeX,
+  Cpu, Globe, ChevronRight
 } from 'lucide-react';
 import MapView from '../components/map/MapView';
 import Header from '../components/layout/Header';
@@ -12,7 +12,6 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAlerts } from '../contexts/AlertContext';
 import AlertNotification from '../components/dashboard/AlertNotification';
 import IncidentCard from '../components/dashboard/IncidentCard';
-import { BorderIncident } from '../types';
 import { backendUrl } from '../lib/backend';
 
 const StatCard: React.FC<{
@@ -36,25 +35,18 @@ const StatCard: React.FC<{
   </div>
 );
 
-const severityRank: Record<BorderIncident['severity'], number> = {
-  critical: 4,
-  high: 3,
-  medium: 2,
-  low: 1,
-};
 
 const DashboardPage: React.FC = () => {
   const { user } = useAuth();
   const {
     alerts,
     incidents,
-    sectors,
     cameras,
-    officers,
     activityLogs,
     unreadCount,
     loading,
-    error: firebaseError,
+    error: dataError,
+    retry,
     soundEnabled,
     markAllAsRead,
     toggleSound,
@@ -115,22 +107,6 @@ const DashboardPage: React.FC = () => {
     .slice(0, 4);
 
   const recentAlerts = alerts.slice(0, 6);
-  const activeOfficers = officers.filter((officer) => officer.online).length;
-
-  const severityBars = useMemo(() => {
-    const counts = incidents.reduce<Record<BorderIncident['severity'], number>>((acc, incident) => {
-      acc[incident.severity] += 1;
-      return acc;
-    }, { low: 0, medium: 0, high: 0, critical: 0 });
-    const max = Math.max(1, ...Object.values(counts));
-    return (Object.keys(counts) as BorderIncident['severity'][])
-      .sort((a, b) => severityRank[b] - severityRank[a])
-      .map((severity) => ({ 
-        severity, 
-        count: counts[severity], 
-        width: `${Math.max(8, (counts[severity] / max) * 100)}%` 
-      }));
-  }, [incidents]);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -138,7 +114,13 @@ const DashboardPage: React.FC = () => {
 
       <main className="flex-grow bg-army-khaki-50 py-6">
         <div className="container mx-auto px-4">
-          
+          {dataError && (
+            <div role="alert" className="mb-4 rounded-md border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-800 flex items-center justify-between gap-3">
+              <span><strong>Data sync error:</strong> {dataError}</span>
+              <button onClick={retry} className="font-semibold underline">Retry</button>
+            </div>
+          )}
+
           {/* Main Welcome & Control Header */}
           <div className="bg-army-green-800 text-white rounded-lg shadow-army p-6 mb-6 border-l-4 border-army-gold overflow-hidden relative">
             <div className="absolute right-4 top-4 opacity-10">

@@ -16,7 +16,7 @@
  *  - Thermal mode (CSS filter)
  *  - FPS counter
  *  - Session stats
- *  - Offline preview overlay when backend is down; alert creation stays disabled
+ *  - Clear "AI engine offline" overlay when the backend is down (no fake detections)
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -29,7 +29,38 @@ import AlertToast, { AlertToastData } from '../components/dashboard/AlertToast';
 import { useAlerts } from '../contexts/AlertContext';
 import { useAuth } from '../contexts/AuthContext';
 import { BorderIncident, DetectionLabel, DetectionType } from '../types';
-import { backendUrl } from '../lib/backend';
+import { adminAuthHeaders, backendUrl } from '../lib/backend';
+
+interface Prediction {
+  class: string;
+  score: number;
+  bbox: [number, number, number, number];
+  is_alert: boolean;
+}
+
+interface BackendAlert {
+  id: number;
+  detected_class: string;
+  confidence: number;
+  frame_url: string | null;
+}
+
+interface DetectResponse {
+  predictions?: Prediction[];
+  counts?: Record<string, number>;
+  alert_sent?: boolean;
+  alerts?: BackendAlert[];
+  frame_url?: string | null;
+}
+
+interface DispatchEntry {
+  id: number;
+  timestamp: string;
+  cls: string;
+  conf: number;
+  frameUrl: string | null;
+  location: string;
+}
 
 // ── Object-type mapping ────────────────────────────────────────────────────────
 const mapDetection = (label: string): {
@@ -65,7 +96,6 @@ const SurveillancePage: React.FC = () => {
   const fileInputRef    = useRef<HTMLInputElement>(null);
   const deviceLocation  = useRef<{ lat: number; lng: number } | null>(null);
   const isProcessingRef = useRef(false);   // prevents concurrent fetch calls
-  const lastEmailTime   = useRef(0);
   const lastFrameTime   = useRef(performance.now());
   const avgConfRef      = useRef(0);
 
@@ -79,7 +109,7 @@ const SurveillancePage: React.FC = () => {
   const [fps,             setFps]             = useState(0);
   const [objectCounts,    setObjectCounts]    = useState<Record<string, number>>({});
   const [sessionStats,    setSessionStats]    = useState({ total_people: 0, total_vehicles: 0, total_alerts: 0 });
-  const [dispatchLog,     setDispatchLog]     = useState<any[]>([]);
+  const [dispatchLog,     setDispatchLog]     = useState<DispatchEntry[]>([]);
   const [toastAlerts,     setToastAlerts]     = useState<AlertToastData[]>([]);
 
   // ── AI Dynamic Configuration State ──────────────────────────────────────────
@@ -153,18 +183,21 @@ const SurveillancePage: React.FC = () => {
     try {
       const resp = await fetch(backendUrl('/settings'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...adminAuthHeaders() },
         body: JSON.stringify({
           model_name: model,
           min_confidence: Number((confPercent / 100).toFixed(2))
         })
       });
+      if (resp.status === 401) {
+        throw new Error('Admin login required to change AI settings (sign in at /admin/login).');
+      }
       if (!resp.ok) {
-        const errData = await resp.json();
+        const errData = await resp.json().catch(() => ({}));
         throw new Error(errData.detail || 'Failed to update settings');
       }
-    } catch (err: any) {
-      setSettingsError(err.message || 'Error updating settings');
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'Error updating settings');
       console.error(err);
     } finally {
       setIsUpdatingSettings(false);
@@ -286,8 +319,8 @@ const SurveillancePage: React.FC = () => {
         const resp = await fetch(url.toString(), { method: 'POST', body: form });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 
-        const data = await resp.json();
-        const predictions: any[] = data.predictions || [];
+        const data: DetectResponse = await resp.json();
+        const predictions: Prediction[] = data.predictions || [];
         const counts: Record<string, number> = data.counts || {};
 
         setObjectCounts(counts);
@@ -295,13 +328,13 @@ const SurveillancePage: React.FC = () => {
         // Compute rolling average confidence
         if (predictions.length > 0) {
           avgConfRef.current = Math.round(
-            (predictions.reduce((s: number, p: any) => s + p.score, 0) / predictions.length) * 100
+            (predictions.reduce((s, p) => s + p.score, 0) / predictions.length) * 100
           );
         }
 
         // Draw bounding boxes
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        predictions.forEach((p: any) => {
+        predictions.forEach((p) => {
           const [x, y, w, h] = p.bbox;
           const color        = BOX_COLORS[p.class] ?? BOX_COLORS._default;
           const label        = `${p.class.toUpperCase()}  ${Math.round(p.score * 100)}%`;
@@ -323,31 +356,29 @@ const SurveillancePage: React.FC = () => {
         setFps(Math.round(1000 / Math.max(1, now - lastFrameTime.current)));
         lastFrameTime.current = now;
 
-        // Handle alert
-        if (data.alert_triggered) {
-          const alertPreds = predictions.filter((p: any) => p.is_alert);
-          const topPred    = alertPreds[0];
+        // Handle alert — the backend decides (per-class cooldown) and tells us
+        // exactly which alerts it stored, so the UI matches the database.
+        if (data.alert_sent && data.alerts?.length) {
+          for (const alert of data.alerts) {
+            const topPred = { class: alert.detected_class, score: alert.confidence / 100 };
 
-          if (topPred && Date.now() - lastEmailTime.current > 30_000) {
-            lastEmailTime.current = Date.now();
-
-            pushToast(topPred.class, topPred.score, data.frame_url ?? null);
+            pushToast(topPred.class, topPred.score, alert.frame_url ?? null);
 
             // Update dispatch log
             setDispatchLog((prev) => [{
-              id:        Date.now(),
+              id:        alert.id,
               timestamp: new Date().toLocaleTimeString(),
               cls:       topPred.class,
               conf:      Math.round(topPred.score * 100),
-              frameUrl:  data.frame_url ?? null,
-              location:  loc ? `${loc.lat.toFixed(4)}° N, ${loc.lng.toFixed(4)}° E` : 'Sector 7G',
+              frameUrl:  alert.frame_url ?? null,
+              location:  loc ? `${loc.lat.toFixed(4)}°, ${loc.lng.toFixed(4)}°` : 'GPS unavailable',
             }, ...prev].slice(0, 20));
 
             // Create incident in AlertContext
             const det = mapDetection(topPred.class);
             createIncident({
               title:        `${det.objectType} detected by YOLO camera`,
-              description:  `${det.objectType} detected with ${Math.round(topPred.score * 100)}% confidence. Email alert dispatched.`,
+              description:  `${det.objectType} detected with ${Math.round(topPred.score * 100)}% confidence. Alert #${alert.id} recorded.`,
               location:     loc ?? { lat: 32.9486, lng: 75.1042 },
               coordinates:  loc ?? { lat: 32.9486, lng: 75.1042 },
               severity:     det.severity,
@@ -380,41 +411,14 @@ const SurveillancePage: React.FC = () => {
     }
   }, [isDetecting, isBackendReady, detectFrame]);
 
-  // Offline preview overlay (when backend is down). This never creates alerts.
+  // When the backend is down, clear any stale boxes. The render shows an
+  // "AI engine offline" banner instead of drawing simulated detections.
   useEffect(() => {
-    if (!isDetecting || isBackendReady) return;
-    const labels = ['Person', 'Car', 'Bike', 'Bird'];
-    const id = setInterval(() => {
-      const video  = videoRef.current;
-      const canvas = canvasRef.current;
-      const ctx    = canvas?.getContext('2d');
-      if (!video || !canvas || !ctx || video.paused || video.ended) return;
-
-      canvas.width  = video.videoWidth  || canvas.clientWidth  || 1280;
-      canvas.height = video.videoHeight || canvas.clientHeight ||  720;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      const label = labels[Math.floor(Math.random() * labels.length)];
-      const conf  = Math.round(72 + Math.random() * 25);
-      const w     = 130 + Math.random() * 130;
-      const h     = 80  + Math.random() * 100;
-      const x     = Math.random() * Math.max(1, canvas.width  - w);
-      const y     = Math.random() * Math.max(1, canvas.height - h);
-      const color = label === 'Person' ? '#10b981' : label === 'Car' ? '#3b82f6' : '#f59e0b';
-
-      ctx.strokeStyle = color;
-      ctx.lineWidth   = 3;
-      ctx.strokeRect(x, y, w, h);
-      ctx.fillStyle = `${color}cc`;
-      ctx.fillRect(x, Math.max(0, y - 20), 180, 20);
-      ctx.fillStyle = '#fff';
-      ctx.font      = 'bold 12px monospace';
-      ctx.fillText(`${label.toUpperCase()}  ${conf}%`, x + 5, Math.max(15, y - 5));
-
-      setObjectCounts({ [label.toLowerCase()]: 1 });
-      setFps(22 + Math.floor(Math.random() * 8));
-    }, 1200);
-    return () => clearInterval(id);
+    if (isBackendReady) return;
+    const canvas = canvasRef.current;
+    canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    setObjectCounts({});
+    setFps(0);
   }, [isDetecting, isBackendReady]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -494,6 +498,12 @@ const SurveillancePage: React.FC = () => {
                     className={`w-full h-full object-contain ${thermalMode ? 'sepia contrast-150 hue-rotate-90 saturate-200' : ''} ${!hasSource ? 'hidden' : 'block'}`}
                   />
                   <canvas ref={canvasRef} className="absolute top-0 left-0 w-full h-full object-contain pointer-events-none" />
+
+                  {hasSource && !isBackendReady && (
+                    <div className="absolute inset-x-0 bottom-0 bg-red-900/85 text-red-50 text-xs font-mono px-4 py-2 text-center">
+                      AI ENGINE OFFLINE — no detection is running. Start the backend on port 8000.
+                    </div>
+                  )}
 
                   {hasSource && (
                     <div className="absolute left-4 top-4 flex items-center gap-3 text-xs font-mono">

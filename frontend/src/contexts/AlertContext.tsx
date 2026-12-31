@@ -17,6 +17,39 @@ import {
   updateUserLocation,
 } from '../services/firestoreService';
 import { playAlertTone } from '../services/simulationService';
+import {
+  BackendAlertRecord,
+  FeedStatus,
+  subscribeBackendAlerts,
+  toAlert,
+} from '../services/backendAlerts';
+
+const READ_KEY = 'bs_server_alerts_read';
+const CLEARED_KEY = 'bs_server_alerts_cleared_before';
+
+const loadReadIds = (): Set<string> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(READ_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+};
+
+const saveReadIds = (ids: Set<string>) => {
+  try {
+    localStorage.setItem(READ_KEY, JSON.stringify([...ids].slice(-1000)));
+  } catch {
+    /* storage unavailable */
+  }
+};
+
+const loadClearedBefore = () => {
+  try {
+    return localStorage.getItem(CLEARED_KEY) || '';
+  } catch {
+    return '';
+  }
+};
 
 interface AlertContextType {
   alerts: Alert[];
@@ -35,7 +68,7 @@ interface AlertContextType {
   getIncidentDetails: (incidentId: string) => BorderIncident | undefined;
   addAlert: (alert: Omit<Alert, 'id' | 'timestamp' | 'read'>) => Promise<void>;
   clearAlerts: () => Promise<void>;
-  updateAlert: (id: string, updates: any[], status: string) => Promise<void>;
+  updateAlert: (id: string, updates: NonNullable<BorderIncident['updates']>, status: string) => Promise<void>;
   createIncident: (incident: Partial<BorderIncident>) => Promise<BorderIncident>;
   updateIncident: (id: string, updates: Partial<BorderIncident>) => Promise<void>;
   updateUserLocation: typeof updateUserLocation;
@@ -43,12 +76,18 @@ interface AlertContextType {
   addOfficerResponse: typeof addOfficerResponse;
   retry: () => void;
   toggleSound: () => void;
+  /** Connection state of the live backend alert feed. */
+  feedStatus: FeedStatus;
 }
 
 const AlertContext = createContext<AlertContextType | undefined>(undefined);
 
 export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [localAlerts, setLocalAlerts] = useState<Alert[]>([]);
+  const [serverRecords, setServerRecords] = useState<BackendAlertRecord[]>([]);
+  const [readIds, setReadIds] = useState<Set<string>>(loadReadIds);
+  const [clearedBefore, setClearedBefore] = useState<string>(loadClearedBefore);
+  const [feedStatus, setFeedStatus] = useState<FeedStatus>('connecting');
   const [incidents, setIncidents] = useState<BorderIncident[]>([]);
   const [sectors, setSectors] = useState<BorderZone[]>([]);
   const [cameras, setCameras] = useState<Camera[]>([]);
@@ -75,7 +114,7 @@ export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
     const unsubscribers = [
       onAlerts((items) => {
-        setAlerts(items.filter(isSurveillanceAlert));
+        setLocalAlerts(items.filter(isSurveillanceAlert));
         setLoading(false);
       }, handleError),
       onIncidents(setIncidents, handleError),
@@ -88,6 +127,34 @@ export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
   }, [reloadToken]);
 
+  // Real alerts stored by the detection backend, streamed live.
+  useEffect(() => subscribeBackendAlerts({
+    onSnapshot: (records) => setServerRecords(records),
+    onAlert: (record) => setServerRecords((prev) =>
+      prev.some((item) => item.id === record.id) ? prev : [record, ...prev].slice(0, 500)),
+    onEmailStatus: (id, sent) => setServerRecords((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, email_sent: sent } : item))),
+    onStatus: setFeedStatus,
+  }), [reloadToken]);
+
+  const alerts = useMemo(() => {
+    const server = serverRecords
+      .filter((record) => !clearedBefore || record.timestamp > clearedBefore)
+      .map((record) => toAlert(record, readIds.has(`srv-${record.id}`)));
+    return [...server, ...localAlerts].sort(
+      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+    );
+  }, [clearedBefore, localAlerts, readIds, serverRecords]);
+
+  const markServerRead = (ids: string[]) => {
+    setReadIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.add(id));
+      saveReadIds(next);
+      return next;
+    });
+  };
+
   useEffect(() => {
     const newest = alerts[0];
     if (!newest || newest.id === lastAlertId.current) return;
@@ -98,14 +165,33 @@ export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const unreadCount = alerts.filter((alert) => !alert.read).length;
 
   const markAsRead = (alertId: string) => {
+    if (alertId.startsWith('srv-')) {
+      markServerRead([alertId]);
+      return;
+    }
     markAlertRead(alertId).catch((err) => setError(err.message));
   };
 
   const markAllAsRead = () => {
-    Promise.all(alerts.map((alert) => markAlertRead(alert.id))).catch((err) => setError(err.message));
+    markServerRead(alerts.filter((alert) => alert.id.startsWith('srv-')).map((alert) => alert.id));
+    Promise.all(alerts.filter((alert) => !alert.id.startsWith('srv-')).map((alert) => markAlertRead(alert.id)))
+      .catch((err) => setError(err.message));
   };
 
-  const getProximityAlerts = (_user: User) => alerts;
+  const clearAlerts = async () => {
+    // Server alerts stay in the backend's records; they are only hidden here.
+    const now = new Date().toISOString();
+    setClearedBefore(now);
+    try {
+      localStorage.setItem(CLEARED_KEY, now);
+    } catch {
+      /* storage unavailable */
+    }
+    await clearAllAlerts();
+  };
+
+  // Proximity filtering is not implemented yet: every officer sees every alert.
+  const getProximityAlerts: AlertContextType['getProximityAlerts'] = () => alerts;
 
   const getIncidentDetails = (incidentId: string) =>
     incidents.find((incident) => incident.id === incidentId || incident.id === alerts.find((alert) => alert.id === incidentId)?.incidentId);
@@ -128,7 +214,7 @@ export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     addAlert: async (alert) => {
       await createAlert(alert);
     },
-    clearAlerts: clearAllAlerts,
+    clearAlerts,
     updateAlert: async (id, updates, status) => {
       await updateIncident(id, { updates, status: status as BorderIncident['status'] });
     },
@@ -139,7 +225,8 @@ export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     addOfficerResponse,
     retry: () => setReloadToken((token) => token + 1),
     toggleSound: () => setSoundEnabled((enabled) => !enabled),
-  }), [activityLogs, alerts, cameras, error, incidents, loading, officers, sectors, soundEnabled, unreadCount]);
+    feedStatus,
+  }), [activityLogs, alerts, cameras, error, feedStatus, incidents, loading, officers, sectors, soundEnabled, unreadCount]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <AlertContext.Provider value={value}>

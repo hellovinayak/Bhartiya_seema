@@ -10,6 +10,7 @@ import { BorderIncident, BorderZone } from '../../types';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+import { backendWsUrl } from '../../lib/backend';
 
 Icon.Default.mergeOptions({
   iconRetinaUrl: markerIcon2x,
@@ -197,7 +198,7 @@ const MapView: React.FC<MapViewProps> = ({
     id: string;
     lat: number;
     lng: number;
-    predictions: any[];
+    predictions: { class: string; score: number }[];
     timestamp: string;
   }>>([]);
 
@@ -267,10 +268,13 @@ const MapView: React.FC<MapViewProps> = ({
 
   // 2. WebSockets Real-time YOLOv8 Listener
   useEffect(() => {
-    const wsUrl = `ws://${window.location.hostname}:8000/ws`;
-    let ws: WebSocket;
+    const wsUrl = backendWsUrl();
+    let ws: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
 
     const connectWS = () => {
+      if (stopped) return;
       ws = new WebSocket(wsUrl);
 
       ws.onmessage = (event) => {
@@ -293,13 +297,18 @@ const MapView: React.FC<MapViewProps> = ({
       };
 
       ws.onclose = () => {
-        setTimeout(connectWS, 3000);
+        if (!stopped) retry = setTimeout(connectWS, 3000);
       };
     };
 
     connectWS();
     return () => {
-      if (ws) ws.close();
+      stopped = true;
+      if (retry) clearTimeout(retry);
+      if (ws) {
+        ws.onclose = null;
+        ws.close();
+      }
     };
   }, []);
 
@@ -564,7 +573,7 @@ const MapView: React.FC<MapViewProps> = ({
                 <p className="font-mono mt-1 text-[10px] text-slate-500">Target Signature Detected at Coordinate:</p>
                 <p className="font-mono bg-slate-100 p-1 rounded font-bold text-[9px] mt-1 text-slate-800">LAT: {ping.lat.toFixed(6)}, LNG: {ping.lng.toFixed(6)}</p>
                 <div className="mt-2 space-y-1 font-mono text-[9px]">
-                  <p>Objects: <strong>{ping.predictions?.map((p: any) => `${p.class} (${Math.round(p.score * 100)}%)`).join(', ')}</strong></p>
+                  <p>Objects: <strong>{ping.predictions?.map((p) => `${p.class} (${Math.round(p.score * 100)}%)`).join(', ')}</strong></p>
                   <p>Timestamp: <strong>{new Date(ping.timestamp).toLocaleTimeString()}</strong></p>
                 </div>
               </div>

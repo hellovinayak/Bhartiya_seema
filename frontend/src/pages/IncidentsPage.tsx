@@ -1,16 +1,16 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { 
   Download, Edit3, Eye, Filter, PlusCircle, Search, Trash2, 
   UserCheck, X, ShieldAlert, ShieldCheck, Siren, Activity, 
-  ChevronRight, RefreshCw, BarChart2, Radio, Bell
+  BarChart2, Radio
 } from 'lucide-react';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
 import IncidentCard from '../components/dashboard/IncidentCard';
 import { useAuth } from '../contexts/AuthContext';
 import { useAlerts } from '../contexts/AlertContext';
-import { BorderIncident, DetectionLabel, DetectionType } from '../types';
+import { BorderIncident, DetectionLabel } from '../types';
 
 const PAGE_SIZE = 9;
 
