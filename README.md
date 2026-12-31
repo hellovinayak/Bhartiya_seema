@@ -9,7 +9,8 @@ The **Bhartiya Seema Surveillance System** is a fully integrated, real-time surv
 - **Shared incidents**: incidents, notes, dispatches and the activity log are stored on the backend, so every officer and the admin see the same data, live.
 - **Officer positions**: officers' GPS positions (from the map's Live GPS or their profile) appear on everyone's map.
 - **Accounts with approval**: officers sign up, an admin approves them, and can later disable, re-enable, promote to commander or reset passwords.
-- **Night-vision surveillance view**, sector map (Google Maps or free Esri tiles), CSV export.
+- **Maps**: Road, Satellite, Terrain and Dark views from free sources with no key (OpenStreetMap, OSM Humanitarian, Esri imagery/topo/dark, OpenTopoMap), plus Google Maps when `VITE_GOOGLE_MAPS_API_KEY` is set. Pick the source from the map's dropdown; the choice is remembered.
+- **Night-vision surveillance view** and CSV export.
 
 ## 🛠️ Technology Stack
 

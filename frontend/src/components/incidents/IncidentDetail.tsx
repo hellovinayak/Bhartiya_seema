@@ -318,7 +318,7 @@ const IncidentDetail: React.FC<IncidentDetailProps> = ({ incident, onAddUpdate }
             {location ? (
               <div className="isolate h-56">
                 <MapContainer center={[location.lat, location.lng]} zoom={13} scrollWheelZoom={false} className="h-full w-full">
-                  <TileLayer url={tiles.url} attribution={tiles.attribution} />
+                  <TileLayer url={tiles.url} attribution={tiles.attribution} subdomains={tiles.subdomains ?? 'abc'} maxNativeZoom={tiles.maxZoom} />
                   <CircleMarker center={[location.lat, location.lng]} radius={8} pathOptions={{ color: '#fff', weight: 2, fillColor: '#b42318', fillOpacity: 1 }} />
                 </MapContainer>
               </div>

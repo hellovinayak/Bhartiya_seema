@@ -17,7 +17,18 @@ const MAP_LAYERS: { id: MapLayer; label: string }[] = [
   { id: 'road', label: 'Road' },
   { id: 'satellite', label: 'Satellite' },
   { id: 'terrain', label: 'Terrain' },
+  { id: 'dark', label: 'Dark' },
 ];
+
+const VIEW_KEY = 'bs_map_view';
+const initialView = (): MapLayer => {
+  try {
+    const saved = localStorage.getItem(VIEW_KEY) as MapLayer | null;
+    return saved && MAP_LAYERS.some((l) => l.id === saved) ? saved : 'satellite';
+  } catch {
+    return 'satellite';
+  }
+};
 
 Icon.Default.mergeOptions({
   iconRetinaUrl: markerIcon2x,
@@ -195,8 +206,16 @@ const MapView: React.FC<MapViewProps> = ({
   const { incidents, sectors, cameras, officers, updateUserLocation } = useAlerts();
   const { user } = useAuth();
 
-  const [mapLayer, setMapLayer] = useState<MapLayer>('satellite');
-  const { source: tiles } = useMapTiles(mapLayer);
+  const [mapLayer, setMapLayerState] = useState<MapLayer>(initialView);
+  const setMapLayer = (layer: MapLayer) => {
+    setMapLayerState(layer);
+    try {
+      localStorage.setItem(VIEW_KEY, layer);
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const { source: tiles, options: tileOptions, provider: tileProvider, setProvider: setTileProvider, error: tileError } = useMapTiles(mapLayer);
   const [gpsState, setGpsState] = useState<LiveGpsState>({
     status: liveGpsEnabled ? 'locating' : 'idle',
     position: null,
@@ -356,12 +375,19 @@ const MapView: React.FC<MapViewProps> = ({
             {label}
           </button>
         ))}
-        <span
-          title={tiles.provider === 'google' ? 'Google Maps' : 'Google Maps key missing or invalid — showing Esri maps'}
-          className={`ml-1 px-2 py-0.5 rounded text-[9px] font-mono uppercase ${tiles.provider === 'google' ? 'bg-white text-slate-700' : 'bg-amber-500/20 text-amber-300'}`}
-        >
-          {tiles.provider === 'google' ? 'Google' : 'Esri'}
-        </span>
+        {tileOptions.length > 1 ? (
+          <select
+            aria-label="Map source"
+            title={tileError ? `Google Maps unavailable (${tileError}) — showing a free map` : 'Map source'}
+            value={tileProvider}
+            onChange={(e) => setTileProvider(e.target.value as typeof tileProvider)}
+            className="ml-1 h-6 rounded border border-slate-700 bg-slate-900 px-1.5 text-[10px] text-slate-200 focus:outline-none focus:border-emerald-500"
+          >
+            {tileOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+          </select>
+        ) : (
+          <span className="ml-1 px-2 text-[10px] text-slate-400">{tileOptions[0]?.label}</span>
+        )}
       </div>
 
       {/* Live GPS telemetry overlay */}
@@ -414,8 +440,9 @@ const MapView: React.FC<MapViewProps> = ({
           key={tiles.url}
           attribution={tiles.attribution}
           url={tiles.url}
-          maxZoom={tiles.maxZoom}
+          maxZoom={20}
           maxNativeZoom={tiles.maxZoom}
+          subdomains={tiles.subdomains ?? 'abc'}
         />
         {tiles.overlayUrl && <TileLayer key={tiles.overlayUrl} url={tiles.overlayUrl} />}
 
