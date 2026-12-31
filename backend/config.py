@@ -36,6 +36,10 @@ class Config:
     ADMIN_USERNAME:      str = os.environ.get("ADMIN_USERNAME", "admin")
     ADMIN_PASSWORD_HASH: str = os.environ.get("ADMIN_PASSWORD_HASH", "")
     TOKEN_TTL_HOURS:     int = int(os.environ.get("TOKEN_TTL_HOURS", "8"))
+    # Officer sessions stay signed in this long (sliding: renewed on use)
+    SESSION_TTL_DAYS:    int = int(os.environ.get("SESSION_TTL_DAYS", "7"))
+    # Allow anyone to create an officer account from the sign-up page
+    ALLOW_SIGNUP:        bool = os.environ.get("ALLOW_SIGNUP", "true").lower() in ("1", "true", "yes")
 
     # ── CORS ──────────────────────────────────────────────────────────────────
     ALLOWED_ORIGINS: list[str] = _csv(

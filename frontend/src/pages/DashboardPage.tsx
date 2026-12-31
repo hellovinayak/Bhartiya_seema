@@ -12,7 +12,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAlerts } from '../contexts/AlertContext';
 import AlertNotification from '../components/dashboard/AlertNotification';
 import IncidentCard from '../components/dashboard/IncidentCard';
-import { backendUrl } from '../lib/backend';
+import { apiFetch, backendUrl } from '../lib/backend';
 
 const StatCard: React.FC<{
   label: string;
@@ -70,7 +70,7 @@ const DashboardPage: React.FC = () => {
     const checkBackend = async () => {
       try {
         const healthRes = await fetch(backendUrl('/health'));
-        const statsRes = await fetch(backendUrl('/stats'));
+        const statsRes = await apiFetch('/stats');
         
         if (healthRes.ok) setIsBackendOnline(true);
         if (statsRes.ok) {
@@ -79,7 +79,7 @@ const DashboardPage: React.FC = () => {
         }
 
         // Fetch latest alert for object name + confidence
-        const alertsRes = await fetch(backendUrl('/alerts?limit=1'));
+        const alertsRes = await apiFetch('/alerts?limit=1');
         if (alertsRes.ok) {
           const alertsData = await alertsRes.json();
           const latest = alertsData.alerts?.[0];

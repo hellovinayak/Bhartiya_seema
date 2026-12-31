@@ -7,7 +7,7 @@
  * automatically when the backend restarts.
  */
 import { Alert, BorderIncident } from '../types';
-import { backendUrl, backendWsUrl } from '../lib/backend';
+import { apiFetch, backendWsUrl, getSessionToken } from '../lib/backend';
 
 export interface BackendAlertRecord {
   id: number;
@@ -65,7 +65,7 @@ export const subscribeBackendAlerts = (handlers: Handlers, limit = 200) => {
 
   const loadHistory = async () => {
     try {
-      const response = await fetch(backendUrl(`/alerts?limit=${limit}`));
+      const response = await apiFetch(`/alerts?limit=${limit}`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       if (!stopped) handlers.onSnapshot(data.alerts || []);
@@ -76,6 +76,12 @@ export const subscribeBackendAlerts = (handlers: Handlers, limit = 200) => {
 
   const connect = () => {
     if (stopped) return;
+    if (!getSessionToken()) {
+      // Not signed in yet: check again shortly (the provider wraps the login page too)
+      handlers.onStatus('offline');
+      scheduleRetry();
+      return;
+    }
     handlers.onStatus('connecting');
     try {
       ws = new WebSocket(backendWsUrl());

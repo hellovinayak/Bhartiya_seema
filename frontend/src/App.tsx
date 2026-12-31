@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './contexts/AuthContext';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AlertProvider } from './contexts/AlertContext';
 
 // Pages are loaded on demand so the first screen downloads less code
@@ -16,7 +16,6 @@ const SurveillancePage = lazy(() => import('./pages/SurveillancePage'));
 const AdminLoginPage = lazy(() => import('./pages/AdminLoginPage'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 import ProtectedRoute from './routes/ProtectedRoute';
-import { getAdminToken } from './lib/backend';
 
 const PageFallback = () => (
   <div className="min-h-screen bg-army-green-900 flex items-center justify-center text-army-khaki-100 font-headline uppercase tracking-widest">
@@ -24,10 +23,11 @@ const PageFallback = () => (
   </div>
 );
 
-// Admin route guard — uses sessionStorage token, independent of Supabase auth
+// Admin route guard — requires a signed-in admin session (validated by the backend)
 const AdminRoute = ({ children }: { children: React.ReactNode }) => {
-  const token = getAdminToken();
-  if (!token) return <Navigate to="/admin/login" replace />;
+  const { user, loading } = useAuth();
+  if (loading) return <PageFallback />;
+  if (user?.role !== 'admin') return <Navigate to="/admin/login" replace />;
   return <>{children}</>;
 };
 

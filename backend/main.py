@@ -5,18 +5,21 @@ from __future__ import annotations
 #
 # Endpoints
 # ─────────────────────────────────────────────────
-#   GET  /health           — liveness probe
-#   GET  /stats            — session-level detection counters
-#   GET  /alerts           — recent alert history
-#   GET  /frames/{name}    — captured alert frame (JPEG)
-#   POST /detect           — submit a video frame for YOLOv8 detection
-#   POST /reports          — manual tactical report + email dispatch
-#   POST /start-detection  — reset per-session counters
-#   POST /login            — admin authentication → bearer token
-#   POST /logout           — revoke the admin token            (admin)
-#   GET  /settings         — model / threshold / alert classes
-#   POST /settings         — change model / threshold / classes (admin)
-#   WS   /ws               — live detection + alert broadcast
+#   GET  /health           — liveness probe                         (public)
+#   POST /auth/register    — create an officer account → session   (public)
+#   POST /auth/login       — officer email or admin username        (public)
+#   GET  /auth/me          — who is signed in                       (signed in)
+#   POST /auth/logout      — end the session                        (signed in)
+#   POST /login            — admin login (kept for compatibility)   (public)
+#   GET  /stats            — session-level detection counters       (signed in)
+#   GET  /alerts           — recent alert history                   (signed in)
+#   GET  /frames/{name}    — captured alert frame (JPEG)            (signed in, ?token=)
+#   POST /detect           — submit a video frame for YOLOv8        (signed in)
+#   POST /reports          — manual tactical report                 (signed in)
+#   POST /start-detection  — reset per-session counters             (signed in)
+#   GET  /settings         — model / threshold / alert classes      (signed in)
+#   POST /settings         — change model / threshold / classes     (admin)
+#   WS   /ws?token=        — live detection + alert broadcast       (signed in)
 # ──────────────────────────────────────────────────────────────────────────────
 import asyncio
 import os
@@ -29,7 +32,7 @@ from fastapi import (
 )
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 import auth
@@ -88,7 +91,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.mount("/frames", StaticFiles(directory=cfg.FRAMES_DIR), name="frames")
+
+@app.get("/frames/{name}", tags=["Alerts"])
+async def get_frame(name: str, _s: dict = Depends(auth.require_session)):
+    """Captured alert frame. Pass the session token as ?token= in <img> URLs."""
+    if os.path.basename(name) != name or not name.endswith(".jpg"):
+        raise HTTPException(status_code=404, detail="Not found")
+    path = os.path.join(cfg.FRAMES_DIR, name)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 # ── WebSocket connection pool ─────────────────────────────────────────────────
@@ -152,7 +164,10 @@ async def _raise_alert(cls_name: str, conf: float, count: int, frame_path: Optio
 # ══════════════════════════════════════════════════════════════════════════════
 
 @app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket):
+async def websocket_endpoint(websocket: WebSocket, token: str = ""):
+    if not await run_in_threadpool(auth.session_from_token, token):
+        await websocket.close(code=4401)  # not signed in
+        return
     await websocket.accept()
     active_connections.add(websocket)
     try:
@@ -174,12 +189,12 @@ async def health():
 
 
 @app.get("/stats", tags=["System"])
-async def get_stats():
+async def get_stats(_s: dict = Depends(auth.require_session)):
     return session_stats
 
 
 @app.post("/start-detection", tags=["Detection"])
-async def start_detection():
+async def start_detection(_s: dict = Depends(auth.require_session)):
     """Reset per-session counters when a monitoring session begins."""
     session_stats.update({
         "total_people": 0, "total_vehicles": 0, "total_alerts": 0,
@@ -194,6 +209,7 @@ async def detect_objects(
     file: UploadFile = File(...),
     lat:  Optional[float] = Query(None, description="Device latitude"),
     lng:  Optional[float] = Query(None, description="Device longitude"),
+    _s: dict = Depends(auth.require_session),
 ):
     """
     Run YOLOv8 on one JPEG/PNG frame. If an alert class is detected and its
@@ -262,7 +278,7 @@ async def detect_objects(
 
 
 @app.get("/alerts", tags=["Alerts"])
-async def get_alerts(limit: int = Query(50, ge=1, le=200)):
+async def get_alerts(limit: int = Query(50, ge=1, le=200), _s: dict = Depends(auth.require_session)):
     return {"alerts": await run_in_threadpool(alert_db.get_alerts, limit)}
 
 
@@ -273,7 +289,7 @@ class ReportIn(BaseModel):
 
 
 @app.post("/reports", tags=["Alerts"])
-async def save_report(report: ReportIn):
+async def save_report(report: ReportIn, _s: dict = Depends(auth.require_session)):
     """Manual tactical report from the Surveillance page: one alert per class."""
     location = _location(report.lat, report.lng)
     counts = {k: v for k, v in report.counts.items() if 0 < v <= 500}
@@ -290,32 +306,94 @@ async def save_report(report: ReportIn):
 
 
 class LoginIn(BaseModel):
-    username: str = ""
+    username: str = ""          # admin username (legacy /login)
+    email: str = ""             # officer email, or the admin username
     password: str = ""
 
 
-@app.post("/login", tags=["Auth"])
-async def login(data: LoginIn):
+class RegisterIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=80)
+    email: str = Field(..., max_length=120)
+    password: str = Field(..., min_length=8, max_length=128)
+    rank: str = Field("Lieutenant", max_length=40)
+    unit: str = Field("Unassigned", max_length=80)
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+async def _admin_login(username: str, password: str) -> dict:
     if not auth.login_configured():
         raise HTTPException(
             status_code=503,
             detail="Admin login is not configured on the server (ADMIN_PASSWORD_HASH).",
         )
-    ok = await run_in_threadpool(auth.check_credentials, data.username, data.password)
-    if not ok:
+    if not await run_in_threadpool(auth.check_admin_credentials, username, password):
         await asyncio.sleep(0.5)  # slow down guessing
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    return {"status": "success", "role": "admin", "token": auth.issue_token()}
+    token = await run_in_threadpool(auth.issue_admin_token)
+    return {"status": "success", "role": "admin", "token": token, "user": auth.admin_profile()}
+
+
+@app.post("/auth/login", tags=["Auth"])
+async def auth_login(data: LoginIn):
+    """Officers sign in with email; the admin signs in with the admin username."""
+    identifier = (data.email or data.username).strip()
+    if "@" not in identifier:
+        return await _admin_login(identifier, data.password)
+    user = await run_in_threadpool(auth.check_officer_credentials, identifier, data.password)
+    if not user:
+        await asyncio.sleep(0.5)
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    token = await run_in_threadpool(auth.issue_user_token, user)
+    return {"status": "success", "role": user["role"], "token": token, "user": auth.public_user(user)}
+
+
+@app.post("/auth/register", tags=["Auth"])
+async def auth_register(data: RegisterIn):
+    if not cfg.ALLOW_SIGNUP:
+        raise HTTPException(status_code=403, detail="Sign-up is disabled. Ask an admin for an account.")
+    if not auth.EMAIL_RE.match(data.email.strip()):
+        raise HTTPException(status_code=400, detail="Enter a valid email address.")
+    location = _location(data.lat, data.lng)
+    user = await run_in_threadpool(
+        auth.accounts.create_user, data.email, data.password, data.name, data.rank, data.unit,
+        location["lat"] if location else None, location["lng"] if location else None,
+    )
+    token = await run_in_threadpool(auth.issue_user_token, user)
+    return {"status": "success", "role": user["role"], "token": token, "user": auth.public_user(user)}
+
+
+@app.get("/auth/me", tags=["Auth"])
+async def auth_me(session: dict = Depends(auth.require_session)):
+    if session["role"] == "admin":
+        return {"role": "admin", "user": auth.admin_profile()}
+    user = await run_in_threadpool(auth.accounts.get_user, int(session["subject"]))
+    if not user:
+        await run_in_threadpool(auth.revoke_token, session["token"])
+        raise HTTPException(status_code=401, detail="Account no longer exists.")
+    return {"role": user["role"], "user": auth.public_user(user)}
+
+
+@app.post("/auth/logout", tags=["Auth"])
+async def auth_logout(session: dict = Depends(auth.require_session)):
+    await run_in_threadpool(auth.revoke_token, session["token"])
+    return {"status": "success"}
+
+
+@app.post("/login", tags=["Auth"])
+async def login(data: LoginIn):
+    """Admin login (legacy endpoint used by /admin/login)."""
+    return await _admin_login(data.username or data.email, data.password)
 
 
 @app.post("/logout", tags=["Auth"])
 async def logout(token: str = Depends(auth.require_admin)):
-    auth.revoke_token(token)
+    await run_in_threadpool(auth.revoke_token, token)
     return {"status": "success"}
 
 
 @app.get("/settings", tags=["System"])
-async def get_settings():
+async def get_settings(_s: dict = Depends(auth.require_session)):
     if detector is None:
         raise HTTPException(status_code=503, detail="YOLOv8 model not available.")
     return {

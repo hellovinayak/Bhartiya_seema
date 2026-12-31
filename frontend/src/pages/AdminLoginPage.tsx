@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { Shield, Lock, User, ArrowRight, ArrowLeft } from 'lucide-react';
 import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
-import { ADMIN_TOKEN_KEY, backendUrl } from '../lib/backend';
+import { useAuth } from '../contexts/AuthContext';
 
 const AdminLoginPage: React.FC = () => {
     const [username, setUsername] = useState('');
@@ -11,37 +11,26 @@ const AdminLoginPage: React.FC = () => {
     const [error, setError] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const navigate = useNavigate();
+    const { login, user, error: authError } = useAuth();
 
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
         setError('');
         setSubmitting(true);
-
-        // Credentials are verified by the backend only; nothing is checked in the browser.
-        try {
-            const response = await fetch(backendUrl('/login'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password }),
-                signal: AbortSignal.timeout(8000),
-            });
-            const data = await response.json().catch(() => ({}));
-            if (response.ok && data.token) {
-                sessionStorage.setItem(ADMIN_TOKEN_KEY, data.token);
-                navigate('/admin/dashboard');
-                return;
-            }
-            setError(
-                response.status === 401
-                    ? 'Invalid credentials'
-                    : data.detail || `Login failed (HTTP ${response.status})`,
-            );
-        } catch {
-            setError('Cannot reach the command server. Make sure the backend is running.');
-        } finally {
-            setSubmitting(false);
+        const signedIn = await login(username, password);
+        setSubmitting(false);
+        if (!signedIn) {
+            setError(authError || 'Invalid credentials');
+            return;
         }
+        if (signedIn.role !== 'admin') {
+            setError('This account is not an admin account.');
+            return;
+        }
+        navigate('/admin/dashboard');
     };
+
+    if (user?.role === 'admin') return <Navigate to="/admin/dashboard" replace />;
 
 
     return (

@@ -1,175 +1,90 @@
-import {
-  createUserWithEmailAndPassword,
-  inMemoryPersistence,
-  onAuthStateChanged,
-  setPersistence,
-  signInWithEmailAndPassword,
-  signOut,
-  type User as FirebaseUser,
-} from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db, isFirebaseConfigured } from '../firebase/firebase';
+/**
+ * Authentication against the Bhartiya Seema backend.
+ *
+ * Officers sign in with email + password; the admin signs in with the admin
+ * username. The backend returns a session token which is kept in
+ * localStorage, so the user stays signed in across reloads and new tabs until
+ * they log out or the session expires.
+ */
 import { User } from '../types';
-import { mockUsers } from '../data/mockData';
+import { apiFetch, getSessionToken, setSessionToken } from '../lib/backend';
 
-const LS_SESSION_KEY = 'bs_auth_session';
-const LS_REGISTERED_KEY = 'bs_registered_users';
-const DEMO_PASSWORD = 'vinayak';
-
-interface StoredUser {
+interface AuthResponse {
+  token: string;
+  role: User['role'];
   user: User;
-  password: string;
 }
 
-const fallbackUser = mockUsers.find((user) => user.email.toLowerCase() === 'vinayak.rathod@gmail.com') || mockUsers[1];
+const errorMessage = async (response: Response, fallback: string) => {
+  const data = await response.json().catch(() => ({}));
+  if (typeof data.detail === 'string') return data.detail;
+  if (Array.isArray(data.detail) && data.detail[0]?.msg) {
+    // FastAPI validation error, e.g. password too short
+    const field = data.detail[0].loc?.slice(-1)[0];
+    return field ? `${field}: ${data.detail[0].msg}` : data.detail[0].msg;
+  }
+  return fallback;
+};
 
-const readStoredUsers = (): StoredUser[] => {
+const request = async (path: string, body: unknown, fallback: string): Promise<User> => {
+  let response: Response;
   try {
-    const raw = localStorage.getItem(LS_REGISTERED_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-};
-
-const writeStoredUsers = (users: StoredUser[]) => {
-  localStorage.setItem(LS_REGISTERED_KEY, JSON.stringify(users));
-};
-
-const clearLegacySession = () => {
-  sessionStorage.removeItem(LS_SESSION_KEY);
-  localStorage.removeItem(LS_SESSION_KEY);
-};
-
-const firebaseProfileToUser = async (firebaseUser: FirebaseUser): Promise<User> => {
-  if (!db) {
-    return {
-      ...fallbackUser,
-      id: firebaseUser.uid,
-      email: firebaseUser.email || fallbackUser.email,
-      name: firebaseUser.displayName || fallbackUser.name,
-    };
-  }
-
-  const profileRef = doc(db, 'users', firebaseUser.uid);
-  const snapshot = await getDoc(profileRef);
-  if (snapshot.exists()) {
-    return { id: firebaseUser.uid, ...snapshot.data() } as User;
-  }
-
-  const user: User = {
-    id: firebaseUser.uid,
-    name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Officer',
-    email: firebaseUser.email || '',
-    rank: 'Captain',
-    unit: 'Border Security Force',
-    role: 'officer',
-    location: { lat: 32.9686, lng: 75.1142 },
-    online: true,
-    lastSeen: new Date().toISOString(),
-  };
-  await setDoc(profileRef, user);
-  return user;
-};
-
-export const watchAuthSession = (callback: (user: User | null) => void) => {
-  clearLegacySession();
-
-  if (!isFirebaseConfigured || !auth) {
-    callback(null);
-    return () => undefined;
-  }
-
-  const firebaseAuth = auth;
-  let unsubscribe: () => void = () => undefined;
-  let cancelled = false;
-
-  // Sessions are deliberately not persisted: every page load requires a fresh login.
-  setPersistence(firebaseAuth, inMemoryPersistence)
-    .then(() => signOut(firebaseAuth))
-    .catch(() => undefined)
-    .finally(() => {
-      if (cancelled) return;
-      unsubscribe = onAuthStateChanged(firebaseAuth, async (firebaseUser) => {
-        callback(firebaseUser ? await firebaseProfileToUser(firebaseUser) : null);
-      });
+    response = await apiFetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
     });
-
-  return () => {
-    cancelled = true;
-    unsubscribe();
-  };
+  } catch {
+    throw new Error('Cannot reach the command server. Make sure the backend is running.');
+  }
+  if (!response.ok) throw new Error(await errorMessage(response, fallback));
+  const data: AuthResponse = await response.json();
+  setSessionToken(data.token);
+  return data.user;
 };
 
-export const loginUser = async (email: string, password: string): Promise<User> => {
-  const normalizedEmail = email.trim().toLowerCase();
-
-  if (isFirebaseConfigured && auth) {
-    const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-    return firebaseProfileToUser(credential.user);
+/** Restore the signed-in user from a saved session token, if still valid. */
+export const restoreSession = async (): Promise<User | null> => {
+  if (!getSessionToken()) return null;
+  try {
+    const response = await apiFetch('/auth/me');
+    if (response.status === 401) {
+      setSessionToken(null);
+      return null;
+    }
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data.user as User;
+  } catch {
+    // Backend unreachable: keep the token and try again next load.
+    return null;
   }
-
-  const storedMatch = readStoredUsers().find(
-    (entry) => entry.user.email.toLowerCase() === normalizedEmail && entry.password === password,
-  );
-  if (storedMatch) {
-    return storedMatch.user;
-  }
-
-  const mockMatch = mockUsers.find((user) => user.email.toLowerCase() === normalizedEmail);
-  if (mockMatch && password === DEMO_PASSWORD) {
-    return mockMatch;
-  }
-
-  throw new Error('Invalid email or password');
 };
 
-export const signupUser = async (userData: Partial<User>, password: string): Promise<User> => {
-  if (!userData.email) throw new Error('Email is required');
+/** Officer email, or the admin username. */
+export const loginUser = (identifier: string, password: string) =>
+  request('/auth/login', { email: identifier.trim(), password }, 'Invalid email or password');
 
-  if (isFirebaseConfigured && auth && db) {
-    const credential = await createUserWithEmailAndPassword(auth, userData.email, password);
-    const profile: User = {
-      id: credential.user.uid,
-      name: userData.name || userData.email.split('@')[0],
+export const signupUser = (userData: Partial<User>, password: string) =>
+  request(
+    '/auth/register',
+    {
+      name: userData.name,
       email: userData.email,
+      password,
       rank: userData.rank || 'Lieutenant',
       unit: userData.unit || 'Unassigned',
-      role: userData.role || 'officer',
-      location: userData.location || { lat: 32.7177, lng: 74.8573 },
-      online: true,
-      lastSeen: new Date().toISOString(),
-    };
-    await setDoc(doc(db, 'users', credential.user.uid), profile);
-    return profile;
-  }
-
-  const storedUsers = readStoredUsers();
-  const emailExists =
-    mockUsers.some((user) => user.email.toLowerCase() === userData.email?.toLowerCase()) ||
-    storedUsers.some((entry) => entry.user.email.toLowerCase() === userData.email?.toLowerCase());
-
-  if (emailExists) throw new Error('Email already in use');
-
-  const user: User = {
-    id: `u${Date.now()}`,
-    name: userData.name || 'New Officer',
-    email: userData.email,
-    rank: userData.rank || 'Lieutenant',
-    unit: userData.unit || 'Unassigned',
-    role: userData.role || 'officer',
-    location: userData.location || { lat: 32.7177, lng: 74.8573 },
-    online: true,
-    lastSeen: new Date().toISOString(),
-  };
-  storedUsers.push({ user, password });
-  writeStoredUsers(storedUsers);
-  return user;
-};
+      lat: userData.location?.lat,
+      lng: userData.location?.lng,
+    },
+    'Unable to create officer account',
+  );
 
 export const logoutUser = async () => {
-  if (isFirebaseConfigured && auth) {
-    await signOut(auth);
+  try {
+    await apiFetch('/auth/logout', { method: 'POST' });
+  } catch {
+    /* offline: the token is still forgotten locally */
   }
-  clearLegacySession();
+  setSessionToken(null);
 };

@@ -6,7 +6,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, X, ShieldAlert } from 'lucide-react';
-import { backendUrl } from '../../lib/backend';
+import { frameSrc } from '../../lib/backend';
 
 export interface AlertToastData {
   id:          string;
@@ -58,7 +58,7 @@ const SingleToast: React.FC<{ alert: AlertToastData; onDismiss: (id: string) => 
   }, [alert.id, onDismiss]);
 
   const colorClass = SEVERITY_COLOR[alert.cls] ?? SEVERITY_COLOR._default;
-  const frameUrl   = alert.frameUrl ? backendUrl(alert.frameUrl) : null;
+  const frameUrl   = alert.frameUrl ? frameSrc(alert.frameUrl) : null;
 
   return (
     <div

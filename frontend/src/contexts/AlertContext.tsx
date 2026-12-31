@@ -17,6 +17,7 @@ import {
   updateUserLocation,
 } from '../services/firestoreService';
 import { playAlertTone } from '../services/simulationService';
+import { useAuth } from './AuthContext';
 import {
   BackendAlertRecord,
   FeedStatus,
@@ -98,6 +99,9 @@ export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [reloadToken, setReloadToken] = useState(0);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const lastAlertId = useRef<string | null>(null);
+  // Reconnect the live feed when the signed-in user changes
+  const { user } = useAuth();
+  const sessionKey = user ? `${user.role}:${user.id}` : 'anon';
 
   const isSurveillanceAlert = (alert: Alert) =>
     alert.source === 'yolo' ||
@@ -135,7 +139,7 @@ export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     onEmailStatus: (id, sent) => setServerRecords((prev) =>
       prev.map((item) => (item.id === id ? { ...item, email_sent: sent } : item))),
     onStatus: setFeedStatus,
-  }), [reloadToken]);
+  }), [reloadToken, sessionKey]);
 
   const alerts = useMemo(() => {
     const server = serverRecords

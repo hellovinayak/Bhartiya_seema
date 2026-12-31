@@ -23,7 +23,8 @@ import Header from '../components/layout/Header';
 import Footer from '../components/layout/Footer';
 import { useAlerts } from '../contexts/AlertContext';
 import type { IncidentUpdate } from '../types';
-import { ADMIN_TOKEN_KEY, adminAuthHeaders, backendUrl } from '../lib/backend';
+import { frameSrc as toFrameSrc } from '../lib/backend';
+import { useAuth } from '../contexts/AuthContext';
 
 type AdminReport = {
   id: string;
@@ -65,7 +66,7 @@ const ClassIcon: React.FC<{ cls: string; className?: string }> = ({ cls, classNa
 
 const DispatchRow: React.FC<{ report: AdminReport; onOpenFrame: (url: string) => void }> = ({ report, onOpenFrame }) => {
   const style = SEVERITY_STYLES[report.severity] || SEVERITY_STYLES.high;
-  const frameSrc = report.frameUrl ? backendUrl(report.frameUrl) : null;
+  const frameSrc = report.frameUrl ? toFrameSrc(report.frameUrl) : null;
   const confidence = report.confidence != null ? Math.round(report.confidence) : null;
 
   return (
@@ -181,6 +182,7 @@ const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""'
 const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { alerts, clearAlerts } = useAlerts();
+  const { logout } = useAuth();
   const [locationNames, setLocationNames] = useState<Record<string, string>>({});
   const [streamFilter, setStreamFilter] = useState<StreamFilter>('all');
   const [openFrame, setOpenFrame] = useState<string | null>(null);
@@ -269,12 +271,6 @@ const AdminDashboard: React.FC = () => {
     return () => clearInterval(timer);
   }, [alerts]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    const token = sessionStorage.getItem('adminToken');
-    if (!token) {
-      navigate('/admin/login');
-    }
-  }, [navigate]);
 
   const exportToCSV = () => {
     if (reports.length === 0) return;
@@ -296,10 +292,7 @@ const AdminDashboard: React.FC = () => {
   };
 
   const handleLogout = () => {
-    // Revoke the token on the server too (best effort)
-    fetch(backendUrl('/logout'), { method: 'POST', headers: adminAuthHeaders() }).catch(() => {});
-    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
-    navigate('/admin/login');
+    logout().finally(() => navigate('/admin/login'));
   };
 
   const totalSignatures = stats.total_people + stats.total_vehicles;

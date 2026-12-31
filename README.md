@@ -16,7 +16,8 @@ The **Bhartiya Seema Surveillance System** is a fully integrated, real-time surv
 **Frontend**
 - React, Vite, TypeScript, Tailwind CSS
 - Leaflet maps
-- Firebase (optional) for officer accounts and incidents. Without Firebase keys the app runs in **local demo mode**: incidents and officers are kept in the browser.
+- Accounts and sessions: the Python backend
+- Incidents/officer map data: kept in the browser, or Firebase (optional) when configured
 
 **Backend / AI**
 - Python, FastAPI
@@ -29,14 +30,15 @@ The **Bhartiya Seema Surveillance System** is a fully integrated, real-time surv
 1. **Detection**: the Surveillance page sends camera or video frames to `POST /detect`. YOLOv8 runs in a worker thread, so the server stays responsive.
 2. **Alert decision**: if a class in `ALERT_CLASSES` is detected and its cooldown (`ALERT_COOLDOWN_SECS`, default 60 s) has passed, the backend saves the annotated frame, stores an alert in SQLite, and emails the admin in the background. `email_sent` records whether the email really went out.
 3. **Live updates**: every new alert is pushed over the `/ws` WebSocket. The officer dashboard, alerts list and admin dashboard update instantly, with no page refresh.
-4. **Action**: officers create and dispatch incidents from the dashboard (Firebase or local demo store).
+4. **Action**: officers create and dispatch incidents from the dashboard (incidents are still kept in the browser, or Firebase if configured).
 
-## 🔐 Security
+## 🔐 Accounts & Security
 
-- Admin login is checked **only on the server**. The password is stored as a PBKDF2 hash (`ADMIN_PASSWORD_HASH`). Nothing is hard-coded.
-- `POST /settings` (model / threshold / alert classes) requires the admin bearer token. `POST /logout` revokes the token.
-- Uploaded frames are limited by `MAX_UPLOAD_MB` (default 5).
-- Known limits: `GET /alerts`, `GET /frames/*` and `POST /reports` are open to anyone who can reach port 8000, because officer accounts do not exist on the backend yet. Keep the backend on a private network.
+- **Officers** sign up and sign in with email + password. Accounts live in the backend database (`backend/alerts.db`); passwords are PBKDF2-hashed.
+- **Admin** signs in with the username from `ADMIN_USERNAME` (on the normal login page or `/admin/login`). The password is stored only as a hash in `ADMIN_PASSWORD_HASH`.
+- **Sessions persist**: the token is kept in the browser, so you stay signed in across reloads and new tabs until you log out. Officer sessions last `SESSION_TTL_DAYS` (default 7, renewed while you use the site); admin sessions last `TOKEN_TTL_HOURS` (default 8). Sessions are stored server-side (hashed) and survive backend restarts.
+- Everything except `/health` and the sign-in/sign-up endpoints requires a session: alerts, frames, detection, reports, stats and the live WebSocket. Changing AI settings requires the admin.
+- Set `ALLOW_SIGNUP=false` to stop self-registration.
 
 ## ⚙️ Setup
 
